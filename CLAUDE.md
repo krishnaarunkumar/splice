@@ -4,11 +4,13 @@ A final-year MCA project: an intelligent multi-network download manager for Linu
 It downloads one file over every available internet connection at the same time
 (Wi-Fi, Ethernet, any number of USB-tethered phones) using HTTP range requests.
 A Python program contains the download engine and serves a React dashboard on
-localhost. The product name is Splice; the Python package is `downloader`.
+localhost. The product and the command are named Splice (`splice`);
+the Python package is `downloader`.
 
 ## Commands
 - `make setup`: install from the lock files
-- `make check`: all checks
+- `make check`: all checks, including the lab tests
+- `make lab-test`: tests on three simulated networks (`scripts/lab/`)
 - `make test`, `make build`, `make dev`, `make run`
 
 ## Backend

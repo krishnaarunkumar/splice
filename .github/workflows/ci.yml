@@ -22,5 +22,9 @@ jobs:
           cache: npm
           cache-dependency-path: web/package-lock.json
       - run: make setup
+      # Only for this temporary machine: the test lab needs rootless namespaces,
+      # which Ubuntu limits.
+      - run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
       - run: make check
       - run: make build
+      - run: ./dist/splice version

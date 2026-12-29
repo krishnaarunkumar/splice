@@ -2,7 +2,8 @@
 
 A multi-network download manager for Linux (final-year MCA project).
 
-**Status:** foundation only. Nothing can be downloaded yet.
+**Status:** Splice can find your networks and use each one separately. It cannot
+download files yet.
 
 ## Problem
 A computer often has more than one way to reach the internet: Wi-Fi, a cable and
@@ -26,11 +27,37 @@ You need Linux, [uv](https://docs.astral.sh/uv/), Node.js 26 and make.
 
 ```sh
 make setup   # install Python and web packages
-make check   # lint, type-check and test
+make check   # lint, type-check and test, including the lab
+make lab-test   # only the tests on simulated networks
 make dev     # dashboard with live reload, on 127.0.0.1
-make build   # web/dist and the dist/downloader binary
-uv run downloader version
+make build   # web/dist and the dist/splice binary
+uv run splice version
 ```
 
-`make run` starts `downloader serve`, which for now reports that the server is not
+`make run` starts `splice serve`, which for now reports that the server is not
 built and exits with an error. The binary does not include the dashboard yet.
+
+## Networks
+```sh
+uv run splice networks           # list the networks once
+uv run splice networks --watch   # keep running and show every change
+```
+
+This needs Linux 5.7 or newer, and no root. To see whether a network reaches the
+internet, Splice asks `connectivitycheck.gstatic.com` (Google) through it. Use
+`--check-url` for another address that answers HTTP 204.
+
+"USB network" means that Splice cannot tell whether a USB device is a phone or an
+Ethernet adapter. It can be used like any other network.
+
+## Test lab
+The lab simulates three networks with different speed, delay and packet loss. It
+needs iproute2, nftables and util-linux, but no root, and it does not change your
+real network.
+
+```sh
+scripts/lab/lab.sh shell    # a shell inside the lab
+scripts/lab/lab.sh run uv run --offline splice networks --include-virtual \
+    --check-url http://files.lab.test/generate_204
+scripts/lab/cleanup.sh      # stop a lab that was left running
+```

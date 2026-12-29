@@ -1,12 +1,12 @@
 # Architecture
 
-This is the **planned** design. Today only the package layout, the command line
-and a placeholder dashboard exist.
+This is the **planned** design. Today `netif`, the command line and a placeholder
+dashboard exist. For now, the `networks` command uses `netif` directly.
 
 ```mermaid
 flowchart LR
     dashboard[React dashboard] <-->|127.0.0.1| api
-    cli[downloader command] --> api
+    cli[splice command] --> api
     subgraph python [Python program, one event loop]
         api --> engine
         engine --> probe
@@ -22,7 +22,7 @@ flowchart LR
 
 | Package | Job |
 | --- | --- |
-| `netif` | Find the network connections that can be used |
+| `netif` | Find the usable networks and open sessions tied to one of them |
 | `probe` | Check what a server and a network support before downloading |
 | `engine` | Run downloads and own all of their state |
 | `scheduler` | Decide which network fetches which byte range |

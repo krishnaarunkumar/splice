@@ -1,5 +1,10 @@
 # Milestone: foundation
 
+This describes the project as it was at this milestone. Later changes to these
+files are in [milestone 1](milestone-1.md): `netif` is no longer empty,
+`cli.py` has a `networks` command, aiohttp and aiodns are in use, and
+`scripts/.gitkeep` is gone.
+
 ## 1. Summary
 The project skeleton was built: a `downloader` package with six empty
 subpackages and a command line with `serve` and `version`. `make check` runs
@@ -12,7 +17,7 @@ All files are new, except `README.md`, which was rewritten.
 
 | File | Why |
 | --- | --- |
-| `pyproject.toml`, `uv.lock` | Packages, the `downloader` command, tool settings |
+| `pyproject.toml`, `uv.lock` | Packages, the `splice` command, tool settings |
 | `src/downloader/__init__.py` | Holds `__version__` |
 | `src/downloader/__main__.py` | Entry for `python -m downloader` and the binary |
 | `src/downloader/cli.py` | The command line |
@@ -33,7 +38,7 @@ All files are new, except `README.md`, which was rewritten.
 | --- | --- | --- | --- | --- |
 | `Command` (enum) | New | The command names | - | `build_parser`, `main` |
 | `build_parser` | New | Builds the argparse parser | none → `ArgumentParser` | `main` |
-| `main` | New | Runs one command | arguments or `None` → exit code | `__main__.py`, the `downloader` command, tests |
+| `main` | New | Runs one command | arguments or `None` → exit code | `__main__.py`, the `splice` command, tests |
 
 ### `tests/leak_guard.py`
 | Name | New/changed | What it does | Input → output | Called by |
@@ -47,12 +52,12 @@ All files are new, except `README.md`, which was rewritten.
 ### Tests
 - `test_cli.py`: `test_version_prints_the_version`,
   `test_version_matches_pyproject`, `test_serve_says_it_is_not_built`,
-  `test_command_is_required`
+  `test_command_is_required`, `test_command_is_named_splice`
 - `test_leak_guard.py`: `test_leak_fails_the_run` (forgotten task, lost
   exception, unclosed socket)
 
 ## 4. Flow
-1. `downloader version` calls `main`.
+1. `splice version` calls `main`.
 2. `main` calls `build_parser`, then parses the arguments.
 3. `main` matches the `Command` and prints `__version__`, or for `serve` prints
    an error and returns 1.
@@ -73,3 +78,5 @@ garbage and checks the log.
   lost exceptions. A forgotten task that finishes successfully first is not found;
   ruff rule `RUF006` covers some of those cases.
 - **aiohttp and aiodns are declared but not used yet.**
+- **The command is `splice`, the package is `downloader`.** Users type the product
+  name; the package name says what the code does.

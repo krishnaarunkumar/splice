@@ -10,7 +10,7 @@ dependencies = [
 ]
 
 [project.scripts]
-downloader = "downloader.cli:main"
+splice = "downloader.cli:main"
 
 [build-system]
 requires = ["uv_build>=0.14,<0.15"]
@@ -26,14 +26,18 @@ select = ["E", "F", "W", "I", "B", "UP", "ASYNC", "RUF", "SIM", "PT"]
 
 [tool.mypy]
 strict = true
-files = ["src", "tests"]
+files = ["src", "tests", "scripts"]
+mypy_path = "scripts/lab"
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+pythonpath = ["scripts/lab"]
 asyncio_mode = "auto"
 asyncio_debug = true
 asyncio_default_fixture_loop_scope = "function"
-addopts = ["--strict-markers", "--strict-config"]
+# "make lab-test" runs the lab tests; "make check" runs both kinds.
+addopts = ["--strict-markers", "--strict-config", "-m", "not lab"]
+markers = ["lab: needs the network test lab (make lab-test)"]
 # An unclosed socket shows up only as a warning, so every warning is an error.
 filterwarnings = ["error"]
 
