@@ -1,0 +1,47 @@
+[project]
+name = "downloader"
+version = "0.1.0"
+description = "Download one file over every available internet connection at once."
+readme = "README.md"
+requires-python = ">=3.14"
+dependencies = [
+    "aiodns>=4.0.4",
+    "aiohttp>=3.14.5",
+]
+
+[project.scripts]
+downloader = "downloader.cli:main"
+
+[build-system]
+requires = ["uv_build>=0.14,<0.15"]
+build-backend = "uv_build"
+
+[tool.ruff]
+target-version = "py314"
+line-length = 88
+
+[tool.ruff.lint]
+# ASYNC finds blocking calls in coroutines; RUF006 finds tasks nobody holds on to.
+select = ["E", "F", "W", "I", "B", "UP", "ASYNC", "RUF", "SIM", "PT"]
+
+[tool.mypy]
+strict = true
+files = ["src", "tests"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+asyncio_mode = "auto"
+asyncio_debug = true
+asyncio_default_fixture_loop_scope = "function"
+addopts = ["--strict-markers", "--strict-config"]
+# An unclosed socket shows up only as a warning, so every warning is an error.
+filterwarnings = ["error"]
+
+[dependency-groups]
+dev = [
+    "mypy>=2.5.0",
+    "pyinstaller>=6.22.3",
+    "pytest>=9.2.0",
+    "pytest-asyncio>=1.5.0",
+    "ruff>=0.17.8",
+]

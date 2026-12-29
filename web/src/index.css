@@ -1,0 +1,7 @@
+@import "tailwindcss";
+/* Bundled from node_modules, so the dashboard needs no internet. */
+@import "@fontsource-variable/space-grotesk";
+
+@theme {
+  --font-sans: "Space Grotesk Variable", system-ui, sans-serif;
+}
