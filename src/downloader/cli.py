@@ -9,9 +9,11 @@ from downloader import __version__
 from downloader.netif.command import run_networks
 from downloader.netif.platform_linux import linux_platform
 from downloader.netif.reachability import DEFAULT_CHECK_URL
+from downloader.probe.command import run_check
 
 
 class Command(StrEnum):
+    CHECK = "check"
     NETWORKS = "networks"
     SERVE = "serve"
     VERSION = "version"
@@ -41,6 +43,15 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="also list virtual interfaces, such as those in the test lab",
     )
+    check = subparsers.add_parser(
+        Command.CHECK, help="test a download link on every network"
+    )
+    check.add_argument("url", help="an http or https link to a file")
+    check.add_argument(
+        "--include-virtual",
+        action="store_true",
+        help="also use virtual interfaces, such as those in the test lab",
+    )
     subparsers.add_parser(Command.SERVE, help="start the dashboard (not built yet)")
     subparsers.add_parser(Command.VERSION, help="print the version")
     return parser
@@ -49,6 +60,9 @@ def build_parser() -> argparse.ArgumentParser:
 def main(argv: Sequence[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
     match Command(args.command):
+        case Command.CHECK:
+            platform = linux_platform(include_virtual=args.include_virtual)
+            return run_check(platform, args.url)
         case Command.NETWORKS:
             platform = linux_platform(include_virtual=args.include_virtual)
             return run_networks(platform, args.check_url, watch=args.watch)

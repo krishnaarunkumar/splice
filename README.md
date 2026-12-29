@@ -2,8 +2,8 @@
 
 A multi-network download manager for Linux (final-year MCA project).
 
-**Status:** Splice can find your networks and use each one separately. It cannot
-download files yet.
+**Status:** Splice can find your networks, use each one separately and check
+whether a link can be downloaded over them. It cannot download files yet.
 
 ## Problem
 A computer often has more than one way to reach the internet: Wi-Fi, a cable and
@@ -49,6 +49,25 @@ internet, Splice asks `connectivitycheck.gstatic.com` (Google) through it. Use
 
 "USB network" means that Splice cannot tell whether a USB device is a phone or an
 Ethernet adapter. It can be used like any other network.
+
+## Checking a link
+```sh
+uv run splice check 'https://example.com/file.iso'
+```
+
+Splice asks every network for the first byte of the file, without downloading it.
+It prints one result code, what to do next and what each network saw. The exit
+code is 0 if the file can be downloaded. Query strings are not printed.
+
+| Result code | Meaning |
+| --- | --- |
+| `ready_multi` | At least two networks can download parts of the file |
+| `single_network` | Only one network can be used; the reason is printed |
+| `web_page` | The link gives a web page, not a file |
+| `access_denied` | The server asks for a login or refuses access |
+| `link_expired_or_missing` | The server has no file there |
+| `unreachable` | No file came; the explanation says whether the server answered |
+| `invalid_url` | Not a usable HTTP or HTTPS address |
 
 ## Test lab
 The lab simulates three networks with different speed, delay and packet loss. It

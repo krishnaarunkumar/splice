@@ -1,7 +1,8 @@
 # Architecture
 
-This is the **planned** design. Today `netif`, the command line and a placeholder
-dashboard exist. For now, the `networks` command uses `netif` directly.
+This is the **planned** design. Today `netif`, `probe`, the command line and a
+placeholder dashboard exist. For now, the `networks` and `check` commands use
+`netif` and `probe` directly.
 
 ```mermaid
 flowchart LR

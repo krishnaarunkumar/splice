@@ -51,7 +51,7 @@ def run_networks(platform: Platform, check_url: str, *, watch: bool) -> int:
         platform.binder.check_support()
         asyncio.run(action(platform, check_url))
     except* (SystemCommandError, UnsupportedKernelError) as errors:
-        for error in _flatten(errors):
+        for error in flatten_errors(errors):
             print(f"splice: {error}", file=sys.stderr)
         exit_code = 1
     except* KeyboardInterrupt:
@@ -60,12 +60,12 @@ def run_networks(platform: Platform, check_url: str, *, watch: bool) -> int:
     return exit_code
 
 
-def _flatten(group: BaseExceptionGroup[BaseException]) -> list[BaseException]:
+def flatten_errors(group: BaseExceptionGroup[BaseException]) -> list[BaseException]:
     """TaskGroups wrap errors in groups, and those can be nested."""
     found: list[BaseException] = []
     for error in group.exceptions:
         if isinstance(error, BaseExceptionGroup):
-            found.extend(_flatten(error))
+            found.extend(flatten_errors(error))
         else:
             found.append(error)
     return found

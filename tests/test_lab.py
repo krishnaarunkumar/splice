@@ -13,6 +13,8 @@ from downloader.netif.platform_linux import linux_platform
 from downloader.netif.reachability import check_internet
 from downloader.netif.session import open_session
 from downloader.netif.watcher import NetworkMonitor
+from downloader.probe.checker import check_link
+from downloader.probe.models import LinkResult
 
 pytestmark = pytest.mark.lab
 
@@ -187,3 +189,14 @@ async def test_strict_filter_is_explained(lab: Path, control: Control) -> None:
     await control("loose", "medium")
     status = await check_internet(platform, medium, CHECK_URL)
     assert status.reachability is Reachability.ONLINE
+
+
+async def test_link_check_uses_every_network(lab: Path) -> None:
+    platform = linux_platform(include_virtual=True)
+    report = await check_link(platform, "http://files.lab.test/files/test.bin")
+    assert report.result is LinkResult.READY_MULTI
+    assert [item.interface_name for item in report.checks] == NAMES
+    size = (lab / "files" / "test.bin").stat().st_size
+    assert [item.reply.file and item.reply.file.size for item in report.checks] == [
+        size
+    ] * len(NAMES)

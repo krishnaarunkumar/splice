@@ -192,7 +192,7 @@ Everything is new, except where the table for `cli.py` says "Changed".
 | `_print_updates` | New | Prints after every change | monitor → never returns | `watch_networks` |
 | `watch_networks` | New | Runs the monitor and the printer | platform, address → never returns | `run_networks` |
 | `run_networks` | New | Starts the event loop; prints errors | platform, address, watch → exit code | `cli.main` |
-| `_flatten` | New | Unpacks grouped errors | group → errors | `run_networks` |
+| `flatten_errors` | New | Unpacks grouped errors | group → errors | `run_networks` |
 
 ### `scripts/lab/file_server.py`
 | Name | New/changed | What it does | Input → output | Called by |
