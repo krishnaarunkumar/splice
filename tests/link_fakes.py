@@ -57,7 +57,10 @@ async def serve(handler: Handler) -> AsyncIterator[str]:
     """Answer every path with one handler. Gives the server's base address."""
     app = web.Application()
     app.router.add_route("*", "/{path:.*}", handler)
-    runner = web.AppRunner(app, access_log=None, shutdown_timeout=0.1)
+    # Cancelling handlers whose client left keeps slow ones from outliving a test.
+    runner = web.AppRunner(
+        app, access_log=None, shutdown_timeout=0.1, handler_cancellation=True
+    )
     await runner.setup()
     try:
         await web.TCPSite(runner, "127.0.0.1", 0).start()

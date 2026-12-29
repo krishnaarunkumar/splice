@@ -4,8 +4,12 @@ import argparse
 import sys
 from collections.abc import Sequence
 from enum import StrEnum
+from pathlib import Path
 
 from downloader import __version__
+from downloader.engine.command import run_get
+from downloader.engine.models import Checksum, DownloadRequest
+from downloader.engine.storage import parse_checksum
 from downloader.netif.command import run_networks
 from downloader.netif.platform_linux import linux_platform
 from downloader.netif.reachability import DEFAULT_CHECK_URL
@@ -14,9 +18,71 @@ from downloader.probe.command import run_check
 
 class Command(StrEnum):
     CHECK = "check"
+    GET = "get"
     NETWORKS = "networks"
     SERVE = "serve"
     VERSION = "version"
+
+
+MOST_CONNECTIONS = 16
+
+
+def _connections(text: str) -> int:
+    number = int(text)
+    if not 1 <= number <= MOST_CONNECTIONS:
+        raise argparse.ArgumentTypeError(f"use a number from 1 to {MOST_CONNECTIONS}")
+    return number
+
+
+def _network_names(text: str) -> tuple[str, ...]:
+    names = tuple(dict.fromkeys(name.strip() for name in text.split(",")))
+    if not all(names):
+        raise argparse.ArgumentTypeError("give names such as wlan0,usb0")
+    return names
+
+
+def _checksum(text: str) -> Checksum:
+    try:
+        return parse_checksum(text)
+    except ValueError as error:
+        raise argparse.ArgumentTypeError(str(error)) from error
+
+
+def _add_get(subparsers: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
+    get = subparsers.add_parser(
+        Command.GET, help="download a file over every network at once"
+    )
+    get.add_argument("url", help="an http or https link to a file")
+    get.add_argument(
+        "--folder",
+        type=Path,
+        default=Path(),
+        help="where to save the file (default: the current folder)",
+    )
+    get.add_argument(
+        "--networks",
+        type=_network_names,
+        metavar="NAMES",
+        help="use only these, such as wlan0,usb0 (default: all networks)",
+    )
+    get.add_argument(
+        "--connections",
+        type=_connections,
+        default=2,
+        metavar="N",
+        help="connections for each network (default: %(default)s)",
+    )
+    get.add_argument(
+        "--checksum",
+        type=_checksum,
+        metavar="SUM",
+        help="verify the file: sha256:<hex>, sha512:, sha1: or md5:",
+    )
+    get.add_argument(
+        "--include-virtual",
+        action="store_true",
+        help="also use virtual interfaces, such as those in the test lab",
+    )
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -52,6 +118,7 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="also use virtual interfaces, such as those in the test lab",
     )
+    _add_get(subparsers)
     subparsers.add_parser(Command.SERVE, help="start the dashboard (not built yet)")
     subparsers.add_parser(Command.VERSION, help="print the version")
     return parser
@@ -63,6 +130,12 @@ def main(argv: Sequence[str] | None = None) -> int:
         case Command.CHECK:
             platform = linux_platform(include_virtual=args.include_virtual)
             return run_check(platform, args.url)
+        case Command.GET:
+            platform = linux_platform(include_virtual=args.include_virtual)
+            request = DownloadRequest(
+                args.url, args.folder, args.networks, args.connections, args.checksum
+            )
+            return run_get(platform, request)
         case Command.NETWORKS:
             platform = linux_platform(include_virtual=args.include_virtual)
             return run_networks(platform, args.check_url, watch=args.watch)

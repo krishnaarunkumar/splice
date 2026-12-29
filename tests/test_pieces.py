@@ -1,0 +1,149 @@
+"""Splitting a file, and handing out its pieces."""
+
+import asyncio
+import itertools
+
+import pytest
+
+from downloader.engine.models import DownloadError, Limits, Piece
+from downloader.engine.pieces import (
+    KB,
+    LARGEST_PIECE,
+    MB,
+    NORMAL_PIECE,
+    SMALLEST_PIECE,
+    Attempt,
+    PieceBoard,
+    choose_piece_size,
+    split_file,
+)
+
+LIMITS = Limits(piece_failures=3, duplicate_after=0)
+
+
+def board(count: int = 1, *networks: str) -> PieceBoard:
+    return PieceBoard(split_file(count * 10, 10), LIMITS, lambda: set(networks))
+
+
+async def take(pieces: PieceBoard, network: str, speed: float = 0) -> Attempt:
+    async with asyncio.timeout(1):
+        return await pieces.next_attempt(network, speed)
+
+
+async def nothing_for(pieces: PieceBoard, network: str, speed: float = 0) -> bool:
+    try:
+        async with asyncio.timeout(0.25):
+            await pieces.next_attempt(network, speed)
+    except TimeoutError:
+        return True
+    return False
+
+
+@pytest.mark.parametrize(
+    ("file_size", "expected"),
+    [
+        (1, SMALLEST_PIECE),
+        (8 * MB, MB),
+        (100 * MB, NORMAL_PIECE),
+        (30_000 * MB, NORMAL_PIECE),
+        (60_000 * MB, 6 * MB),
+        (10_000_000 * MB, LARGEST_PIECE),
+    ],
+)
+def test_piece_size_fits_the_file(file_size: int, expected: int) -> None:
+    assert choose_piece_size(file_size, connections=2) == expected
+
+
+@pytest.mark.parametrize("size", [1, 9, 10, 11, 1000 * KB + 1])
+def test_pieces_cover_the_file_exactly(size: int) -> None:
+    pieces = split_file(size, 10)
+    assert pieces[0].start == 0
+    assert pieces[-1].last == size - 1
+    for before, after in itertools.pairwise(pieces):
+        assert after.start == before.last + 1
+
+
+async def test_released_piece_can_be_taken_again() -> None:
+    pieces = board()
+    attempt = await take(pieces, "a")
+    assert await nothing_for(pieces, "a")
+    pieces.release(attempt)
+    assert (await take(pieces, "a")).piece == attempt.piece
+
+
+async def test_only_one_of_two_results_is_accepted() -> None:
+    pieces = board()
+    slow = await take(pieces, "slow")
+    fast = await take(pieces, "fast", speed=1000)
+    assert fast.piece == slow.piece
+    assert pieces.claim(fast)
+    assert slow.superseded
+    assert not pieces.claim(slow)
+    pieces.release(slow)
+    pieces.finish(fast)
+    pieces.release(fast)
+    assert pieces.finished.is_set()
+    assert pieces.done_bytes == 10
+    assert await nothing_for(pieces, "slow")
+
+
+async def test_unwritten_piece_goes_back_after_its_rival_left() -> None:
+    pieces = board()
+    slow = await take(pieces, "slow")
+    fast = await take(pieces, "fast", speed=1000)
+    assert pieces.claim(fast)
+    pieces.release(fast)
+    pieces.release(slow)
+    assert (await take(pieces, "slow")).piece == fast.piece
+    # It was put back once, not twice.
+    assert await nothing_for(pieces, "slow")
+
+
+async def test_no_duplicate_on_the_same_or_a_slower_network() -> None:
+    pieces = board()
+    attempt = await take(pieces, "a")
+    assert await nothing_for(pieces, "a", speed=1000)
+    attempt.received = 9
+    assert await nothing_for(pieces, "b", speed=0.001)
+
+
+async def test_failed_piece_moves_to_another_working_network() -> None:
+    pieces = board(1, "a", "b")
+    attempt = await take(pieces, "a")
+    pieces.avoid(attempt)
+    pieces.release(attempt)
+    assert await nothing_for(pieces, "a")
+    assert (await take(pieces, "b")).network == "b"
+
+
+async def test_failed_piece_stays_when_no_other_network_works() -> None:
+    pieces = board(1, "a")
+    attempt = await take(pieces, "a")
+    pieces.avoid(attempt)
+    pieces.release(attempt)
+    assert (await take(pieces, "a")).network == "a"
+
+
+async def test_giving_up_needs_every_working_network() -> None:
+    pieces = board(1, "a", "b")
+    first = await take(pieces, "a")
+    pieces.avoid(first)
+    for _ in range(5):
+        pieces.count_failure(first.piece)
+    pieces.release(first)
+    second = await take(pieces, "b")
+    pieces.avoid(second)
+    with pytest.raises(DownloadError, match="failed 6 times"):
+        pieces.count_failure(second.piece)
+
+
+async def test_cancelled_wait_loses_no_piece() -> None:
+    pieces = board()
+    held = await take(pieces, "a")
+    waiting = asyncio.create_task(pieces.next_attempt("b", 0))
+    await asyncio.sleep(0)
+    pieces.release(held)
+    waiting.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await waiting
+    assert (await take(pieces, "a")).piece == Piece(0, 0, 10)

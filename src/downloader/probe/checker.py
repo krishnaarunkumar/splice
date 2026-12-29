@@ -14,7 +14,7 @@ from downloader.probe.verdict import invalid_url, judge
 NETWORK_TIMEOUT_SECONDS = 15.0
 
 
-async def _check_network(
+async def check_network(
     platform: Platform, interface: NetworkInterface, url: str, seconds: float
 ) -> NetworkCheck:
     """Never raises for a network problem, so one network cannot cancel others."""
@@ -48,7 +48,7 @@ async def check_link(
     interfaces = await platform.network_source.list_interfaces()
     async with asyncio.TaskGroup() as group:
         tasks = [
-            group.create_task(_check_network(platform, interface, url, seconds))
+            group.create_task(check_network(platform, interface, url, seconds))
             for interface in interfaces
         ]
     return judge(url, [task.result() for task in tasks])

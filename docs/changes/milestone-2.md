@@ -49,7 +49,7 @@ Changed:
 | `FileInfo` (dataclass) | New | Name, size, ETag, type, last change | - | `_read_file_reply` |
 | `FileInfo.strong_etag` (property) | New | The ETag, only if it is strong | none → text or `None` | `judge` |
 | `Reply` (dataclass) | New | Outcome, message, status, final address, file, Retry-After, answered | - | `request_link`, `failure` |
-| `NetworkCheck` (dataclass) | New | A network and its `Reply` | - | `_check_network` |
+| `NetworkCheck` (dataclass) | New | A network and its `Reply` | - | `check_network` |
 | `LinkReport` (dataclass) | New | Result, explanation, next step, address, checks, reason, warning | - | `judge`, `invalid_url` |
 
 ### `headers.py`
@@ -64,18 +64,18 @@ Changed:
 | `looks_like_html_file` | New | Does the path end like an HTML file? | address → yes/no | `_read_file_reply` |
 | `safe_filename` | New | A name that is safe to create | header, address → name | `_read_file_reply` |
 | `_sanitise` | New | Removes folders, control characters and outer dots | text → name | `safe_filename` |
-| `_shorten` | New | Cuts to 255 bytes, keeping the ending | name → name | `_sanitise` |
+| `shorten` | New | Cuts to a number of bytes (255), keeping the ending | name, limit → name | `_sanitise` |
 
 ### `request.py`
 | Name | New/changed | What it does | Input → output | Called by |
 | --- | --- | --- | --- | --- |
-| `Trace` (dataclass) | New | Current address and redirect count | - | `_check_network` |
+| `Trace` (dataclass) | New | Current address and redirect count | - | `check_network` |
 | `_status_reply` | New | Outcome and message for an error status | status → outcome, text | `_follow` |
 | `_read_file_reply` | New | Reads a 200 or 206 reply | response, two addresses → `Reply` | `_follow` |
 | `_follow` | New | Sends requests and follows redirects | session, trace → `Reply` | `request_link` |
 | `_bad_redirect` | New | Reply for an unusable redirect | status, address → `Reply` | `_follow`, `request_link` |
-| `failure` | New | Reply when no final answer came | trace, outcome, text → `Reply` | `request_link`, `_check_network` |
-| `request_link` | New | Runs `_follow` and explains errors | session, trace → `Reply` | `_check_network` |
+| `failure` | New | Reply when no final answer came | trace, outcome, text → `Reply` | `request_link`, `check_network` |
+| `request_link` | New | Runs `_follow` and explains errors | session, trace → `Reply` | `check_network` |
 
 ### `verdict.py`, `checker.py`, `command.py`
 | Name | New/changed | What it does | Input → output | Called by |
@@ -85,7 +85,7 @@ Changed:
 | `_single` | New | Builds a `single_network` report | address, checks, reason → `LinkReport` | `judge` |
 | `_no_file` | New | Result when no network gets the file | address, checks → `LinkReport` | `judge` |
 | `invalid_url` | New | Report for a bad address | none → `LinkReport` | `check_link` |
-| `_check_network` | New | Checks one network within its time limit | platform, interface, address, seconds → `NetworkCheck` | `check_link` |
+| `check_network` | New | Checks one network within its time limit | platform, interface, address, seconds → `NetworkCheck` | `check_link`, `Supervisor._serve` (milestone 3) |
 | `check_link` | New | Checks all networks | platform, address → `LinkReport` | `run_check` |
 | `_network_lines` | New | Text for one network | check, address → lines | `format_report` |
 | `format_report` | New | The whole report as text | `LinkReport` → text | `run_check` |
@@ -105,7 +105,7 @@ Changed:
 1. `main` calls `linux_platform`, then `run_check`, which starts `check_link`.
 2. `check_link` calls `is_web_address`. A bad address gives `invalid_url`.
 3. It calls `check_support` and `list_interfaces`, then starts one
-   `_check_network` task per network.
+   `check_network` task per network.
 4. Each task calls `servers_for`, `open_session` and `request_link`. `_follow`
    sends the request and follows redirects; `_read_file_reply` or `_status_reply`
    explains the answer.

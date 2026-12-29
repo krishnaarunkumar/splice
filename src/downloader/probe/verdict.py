@@ -91,7 +91,7 @@ def judge(url: str, checks: Sequence[NetworkCheck]) -> LinkReport:
         return LinkReport(
             LinkResult.READY_MULTI,
             f"{len(ranged)} of {len(checks)} networks can download parts of this file.",
-            "Nothing to fix. Downloading itself is not built yet.",
+            "Nothing to fix. Download it with `splice get`.",
             url,
             tuple(checks),
             warning=warning,

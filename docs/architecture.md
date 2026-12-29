@@ -1,8 +1,9 @@
 # Architecture
 
-This is the **planned** design. Today `netif`, `probe`, the command line and a
-placeholder dashboard exist. For now, the `networks` and `check` commands use
-`netif` and `probe` directly.
+This is the **planned** design. Today `netif`, `probe`, `engine`, the command line
+and a placeholder dashboard exist. For now, the commands use `netif`, `probe` and
+`engine` directly, without `api`. `engine` also decides which network fetches which
+piece, and writes the files; `scheduler` and `store` are still empty.
 
 ```mermaid
 flowchart LR
@@ -25,7 +26,7 @@ flowchart LR
 | --- | --- |
 | `netif` | Find the usable networks and open sessions tied to one of them |
 | `probe` | Check what a server and a network support before downloading |
-| `engine` | Run downloads and own all of their state |
-| `scheduler` | Decide which network fetches which byte range |
+| `engine` | Run downloads, hand out pieces and own all of their state |
+| `scheduler` | Data limits and deadline mode (milestone 7) |
 | `store` | Keep download records on disk |
 | `api` | Serve the dashboard and its API on 127.0.0.1 |

@@ -1,13 +1,19 @@
 """Tests on three simulated networks. Run them with `make lab-test`."""
 
 import asyncio
+import hashlib
 import os
+import random
 import re
+import sys
 from collections.abc import AsyncIterator, Awaitable, Callable
 from pathlib import Path
 
 import pytest
 
+from downloader.engine.downloader import Download, DownloadResult
+from downloader.engine.models import DownloadError, DownloadRequest, Limits
+from downloader.engine.storage import PartFile, write_at
 from downloader.netif.models import NetworkInterface, Reachability
 from downloader.netif.platform_linux import linux_platform
 from downloader.netif.reachability import check_internet
@@ -47,7 +53,7 @@ async def control(lab: Path) -> AsyncIterator[Control]:
         if action in opposite:
             undo.append((opposite[action], name))
         else:
-            undo.clear()
+            undo.remove((action, name))
 
     yield change
     for action, name in undo:
@@ -200,3 +206,119 @@ async def test_link_check_uses_every_network(lab: Path) -> None:
     assert [item.reply.file and item.reply.file.size for item in report.checks] == [
         size
     ] * len(NAMES)
+
+
+LINK = "http://files.lab.test/files/test.bin"
+
+
+def lab_download(folder: Path, limits: Limits | None = None) -> Download:
+    platform = linux_platform(include_virtual=True)
+    return Download(platform, DownloadRequest(LINK, folder), limits=limits)
+
+
+def same_as_original(lab: Path, result: DownloadResult) -> bool:
+    original = (lab / "files" / "test.bin").read_bytes()
+    saved = result.path.read_bytes()
+    return hashlib.sha256(saved).digest() == hashlib.sha256(original).digest()
+
+
+async def some_bytes(download: Download) -> None:
+    async with asyncio.timeout(20):
+        while not download.progress().done_bytes:  # noqa: ASYNC110
+            await asyncio.sleep(0.02)
+
+
+async def test_download_over_three_networks(lab: Path, tmp_path: Path) -> None:
+    before = {name: received_bytes(name) for name in NAMES}
+    download = lab_download(tmp_path)
+    result = await download.run()
+    assert same_as_original(lab, result)
+    for item in download.progress().networks:
+        assert item.bytes_used > 1
+        # Our own count cannot be more than the kernel saw on that interface.
+        assert received_bytes(item.name) - before[item.name] >= item.bytes_used
+
+
+async def test_download_survives_a_lost_network(
+    lab: Path, tmp_path: Path, control: Control
+) -> None:
+    download = lab_download(tmp_path)
+    async with asyncio.TaskGroup() as group:
+        running = group.create_task(download.run())
+        await some_bytes(download)
+        await control("unplug", "fast")
+    assert same_as_original(lab, running.result())
+
+
+async def test_download_uses_a_new_network(
+    lab: Path, tmp_path: Path, control: Control
+) -> None:
+    await control("unplug", "fast")
+    download = lab_download(tmp_path)
+    async with asyncio.TaskGroup() as group:
+        running = group.create_task(download.run())
+        await some_bytes(download)
+        await control("plug", "fast")
+    assert same_as_original(lab, running.result())
+    pieces = {item.name: item.pieces for item in download.progress().networks}
+    assert pieces["fast"] > 0
+
+
+async def test_download_stops_without_any_network(
+    lab: Path, tmp_path: Path, control: Control
+) -> None:
+    download = lab_download(tmp_path, Limits(no_network_seconds=1))
+    running = asyncio.create_task(download.run())
+    await some_bytes(download)
+    for name in NAMES:
+        await control("unplug", name)
+    with pytest.raises(DownloadError, match="No network has worked"):
+        await running
+    assert os.listdir(tmp_path) == []
+
+
+async def test_download_while_networks_come_and_go(
+    lab: Path, tmp_path: Path, control: Control, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The small stress test: real interfaces disappear in the middle of pieces."""
+    seed = os.environ.get("SPLICE_STRESS_SEED") or str(random.randrange(10**9))
+    os.write(2, f"\nlab stress seed: {seed}\n".encode())
+    choices = random.Random(seed)
+    offsets: list[int] = []
+
+    def record(part: PartFile, data: bytearray, offset: int) -> None:
+        offsets.append(offset)
+        write_at(part, data, offset)
+
+    async def disturb() -> None:
+        while True:
+            name = choices.choice(NAMES)
+            await asyncio.sleep(choices.uniform(0.2, 0.8))
+            await control("unplug", name)
+            await asyncio.sleep(choices.uniform(0.2, 0.8))
+            await control("plug", name)
+
+    monkeypatch.setattr("downloader.engine.network.write_at", record)
+    download = lab_download(tmp_path, Limits(poll_seconds=0.2))
+    async with asyncio.TaskGroup() as group:
+        disturbing = group.create_task(disturb())
+        result = await download.run()
+        disturbing.cancel()
+    assert same_as_original(lab, result)
+    assert len(offsets) == len(set(offsets))
+    pieces = sum(item.pieces for item in download.progress().networks)
+    assert pieces == len(offsets)
+
+
+async def test_get_command(lab: Path, tmp_path: Path) -> None:
+    process = await asyncio.create_subprocess_exec(
+        sys.executable, "-m", "downloader", "get", LINK, "--include-virtual",
+        "--folder", str(tmp_path), "--networks", "fast,medium",
+        stdout=asyncio.subprocess.PIPE,
+    )  # fmt: skip
+    output, _ = await process.communicate()
+    assert process.returncode == 0
+    assert b"Saved: " in output
+    assert b"slow" not in output
+    original = (lab / "files" / "test.bin").read_bytes()
+    assert (tmp_path / "test.bin").read_bytes() == original

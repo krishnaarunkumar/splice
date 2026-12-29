@@ -13,7 +13,7 @@ _HTML_TYPES = {"text/html", "application/xhtml+xml"}
 _HTML_SUFFIXES = (".html", ".htm", ".xhtml")
 _DEFAULT_NAME = "download"
 # The usual limit of Linux file systems, in bytes.
-_NAME_BYTES = 255
+NAME_BYTES = 255
 
 
 def is_web_address(url: str) -> bool:
@@ -91,15 +91,16 @@ def _sanitise(name: str) -> str:
     # Keep only the last part, so that a name can never leave its folder.
     name = clean(name.replace("\\", "/").rpartition("/")[2])
     # Leading dots would hide the file, or mean "this folder" or "the one above".
-    return _shorten(name.strip(". "))
+    return shorten(name.strip(". "))
 
 
-def _shorten(name: str) -> str:
-    if len(name.encode()) <= _NAME_BYTES:
+def shorten(name: str, limit: int = NAME_BYTES) -> str:
+    """Cut a file name to a number of bytes, keeping its ending."""
+    if len(name.encode()) <= limit:
         return name
     stem, dot, suffix = name.rpartition(".")
     ending = f"{dot}{suffix}" if stem and len(suffix.encode()) <= 16 else ""
-    room = _NAME_BYTES - len(ending.encode())
+    room = limit - len(ending.encode())
     start = name.removesuffix(ending).encode()[:room]
     # Cutting bytes can split a character; "ignore" drops the broken piece.
     return start.decode(errors="ignore") + ending

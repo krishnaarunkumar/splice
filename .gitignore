@@ -17,3 +17,4 @@ dist/
 .env
 .claude/settings.local.json
 CLAUDE.md
+.claude
