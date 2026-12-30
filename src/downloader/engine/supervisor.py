@@ -13,7 +13,7 @@ from downloader.netif.models import NetworkInterface
 from downloader.netif.source import Platform, SystemCommandError
 from downloader.netif.watcher import find_changes
 from downloader.probe.checker import check_network
-from downloader.probe.models import Outcome, Reply
+from downloader.probe.models import Outcome, Reply, Retry
 
 
 class Supervisor:
@@ -26,6 +26,7 @@ class Supervisor:
         members: dict[str, Member],
         first_replies: Mapping[str, Reply],
         set_waiting: Callable[[bool], Awaitable[None]],
+        on_downgrade: Callable[[], None],
     ) -> None:
         self._platform = platform
         self._url = url
@@ -36,6 +37,7 @@ class Supervisor:
         self._first_replies = dict(first_replies)
         # Told whether the download has to wait for a network.
         self._set_waiting = set_waiting
+        self._on_downgrade = on_downgrade
         self._connected: dict[str, NetworkInterface] = {}
         self._tasks: dict[str, asyncio.Task[None]] = {}
         self._last_joined = time.monotonic()
@@ -102,9 +104,13 @@ class Supervisor:
             if reply is None:
                 member.status = NetworkStatus.CHECKING
                 check = await check_network(
-                    self._platform, interface, self._url, limits.check_seconds
+                    self._platform,
+                    interface,
+                    self._url,
+                    limits.link_check,
+                    lambda retry: self._show_retry(member, retry),
                 )
-                reply = check.reply
+                reply, member.note = check.reply, None
             if self._may_join(member, reply):
                 await self._download(interface, member, reply)
             if member.refused:
@@ -113,7 +119,12 @@ class Supervisor:
             pause = member.paused_until - time.monotonic()
             await asyncio.sleep(max(limits.recheck_seconds, pause))
 
+    def _show_retry(self, member: Member, retry: Retry) -> None:
+        member.note = retry.note
+
     def _may_join(self, member: Member, reply: Reply) -> bool:
+        if reply.downgraded:
+            self._on_downgrade()
         if reply.outcome is Outcome.RANGES:
             # The link check really read one byte.
             member.stats.add_check(1)
@@ -135,7 +146,11 @@ class Supervisor:
         self, interface: NetworkInterface, member: Member, reply: Reply
     ) -> None:
         addresses = AddressBook(
-            self._url, reply.final_url or self._url, self._expected, self._job.limits
+            self._url,
+            reply.final_url or self._url,
+            self._expected,
+            self._job.limits,
+            self._on_downgrade,
         )
         await NetworkDownload(
             self._platform, interface, member, self._job, addresses, self._expected

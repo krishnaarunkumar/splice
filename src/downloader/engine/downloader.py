@@ -53,16 +53,15 @@ from downloader.probe.checker import check_link
 from downloader.probe.headers import clean
 from downloader.probe.models import (
     LinkReport,
-    LinkResult,
     NetworkCheck,
     Outcome,
+    Retry,
     SingleReason,
 )
+from downloader.probe.verdict import DOWNLOADABLE, downgrade_warning, failed_networks
 from downloader.store.downloads import DownloadStore
 from downloader.store.migrations import StoreError
 from downloader.store.models import DownloadRecord, PartRecord
-
-_DOWNLOADABLE = {LinkResult.READY_MULTI, LinkResult.SINGLE_NETWORK}
 
 
 class LinkRefusedError(DownloadError):
@@ -80,6 +79,9 @@ class DownloadResult:
     bytes_used: int
     # The part of the file that an earlier run had already saved.
     earlier_bytes: int = 0
+    # The algorithm of the checksum that was right. None if there was none.
+    verified: str | None = None
+    downgraded: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -102,6 +104,8 @@ class Progress:
     # None if the server did not say.
     total_bytes: int | None
     networks: tuple[NetworkProgress, ...]
+    # How much the checksum has read. None if it is not running.
+    verified_bytes: int | None = None
 
 
 class ChosenNetworks:
@@ -116,15 +120,28 @@ class ChosenNetworks:
         return [interface for interface in found if interface.name in self._names]
 
 
-def _only(platform: Platform, names: tuple[str, ...]) -> Platform:
+def only_networks(platform: Platform, names: tuple[str, ...]) -> Platform:
     return replace(
         platform, network_source=ChosenNetworks(platform.network_source, names)
     )
 
 
-def _has_ranges(check: NetworkCheck) -> bool:
+def is_downloadable(report: LinkReport) -> bool:
+    return report.result in DOWNLOADABLE
+
+
+def has_ranges(check: NetworkCheck) -> bool:
     reply = check.reply
     return reply.outcome is Outcome.RANGES and bool(reply.file and reply.file.size)
+
+
+def retry_text(retry: Retry) -> str:
+    return f"{retry.interface_name}: {retry.note}..."
+
+
+def failed_networks_text(report: LinkReport) -> str:
+    failed = failed_networks(report)
+    return "\n".join(["These networks did not work:", *failed]) if failed else ""
 
 
 def _failure_text(error: Exception) -> str:
@@ -153,6 +170,8 @@ class Download:
         # Set if an earlier run left something that may be continued.
         self._existing: Existing | None = None
         self._waiting = False
+        self._downgraded = False
+        self._verified_bytes: int | None = None
         self._task: asyncio.Task[object] | None = None
         self._request = record.request
         self._store = store
@@ -184,6 +203,7 @@ class Download:
                 )
                 for member in self._members.values()
             ),
+            self._verified_bytes,
         )
 
     async def run(self) -> DownloadResult:
@@ -237,13 +257,22 @@ class Download:
             return self._result(path)
         request = self._request
         if request.networks is not None:
-            self._platform = _only(self._platform, request.networks)
+            self._platform = only_networks(self._platform, request.networks)
             await self._report_missing(request.networks)
         await self._wait_for_network()
-        report = await check_link(self._platform, request.url)
-        if report.result not in _DOWNLOADABLE or report.url is None:
+        report = await check_link(
+            self._platform,
+            request.url,
+            limits=self._limits.link_check,
+            on_retry=lambda retry: self._tell(f"  {retry_text(retry)}"),
+        )
+        if report.downgraded:
+            self._warn_of_downgrade()
+        if failed := failed_networks_text(report):
+            self._tell(failed)
+        if not is_downloadable(report) or report.url is None:
             raise LinkRefusedError(report)
-        checks = [check for check in report.checks if _has_ranges(check)]
+        checks = [check for check in report.checks if has_ranges(check)]
         if self._existing is not None:
             checks = self._still_the_same(self._existing, checks)
         await self._store.change_state(self._id, DownloadState.DOWNLOADING)
@@ -260,10 +289,26 @@ class Download:
             path = await self._in_one_go(report, report.url)
         return self._result(path)
 
+    def _warn_of_downgrade(self) -> None:
+        """Once is enough, although every network and every new address reports it."""
+        if not self._downgraded:
+            self._downgraded = True
+            known = self._request.checksum is not None
+            self._tell(f"Warning: {downgrade_warning(has_checksum=known)}")
+
     def _result(self, path: Path) -> DownloadResult:
         used = sum(member.stats.bytes_used for member in self._members.values())
         earlier = self._existing.done_bytes if self._existing else 0
-        return DownloadResult(path, self._count_done(), used, earlier)
+        # With a checksum, a file never gets its final name before it was right.
+        checksum = self._request.checksum
+        return DownloadResult(
+            path,
+            self._count_done(),
+            used,
+            earlier,
+            checksum.algorithm if checksum else None,
+            self._downgraded,
+        )
 
     async def _restore(self) -> None:
         """Load what earlier runs did, and check the part file before anything else."""
@@ -373,12 +418,14 @@ class Download:
         if report.reason is SingleReason.FILE_DIFFERS:
             name = checks[0].interface_name
             self._tell(f"{report.explanation} Using only {name}.")
-            platform = _only(platform, (name,))
+            platform = only_networks(platform, (name,))
             self._members = {name: self._members[name]}
         elif (chosen := self._request.networks) and len(chosen) == 1:
             # Others may be connected, so do not say that this is the only one.
             self._tell(f"Using only {chosen[0]}, as you chose.")
-        elif report.reason is not None:
+        elif report.reason is not None and not any(
+            check.unfinished for check in report.checks
+        ):
             self._tell(report.explanation)
 
         connections = self._request.connections
@@ -409,8 +456,14 @@ class Download:
                     version,
                     PieceJob(board, part, checkpoint, connections, self._limits),
                     self._members,
-                    {check.interface_name: check.reply for check in report.checks},
+                    {
+                        check.interface_name: check.reply
+                        for check in report.checks
+                        # The others are asked again at once.
+                        if not check.unfinished
+                    },
                     self._set_waiting,
+                    self._warn_of_downgrade,
                 ).run()
             # The last piece can be saved just after the last network was lost.
             await self._set_waiting(False)
@@ -519,6 +572,7 @@ class Download:
                 part,
                 checkpoint,
                 self._limits,
+                self._warn_of_downgrade,
             )
             self._count_done = lambda: whole.done_bytes
             async with checkpoint.running():
@@ -528,10 +582,16 @@ class Download:
     async def _complete(self, part: PartFile) -> Path:
         if self._request.checksum is not None:
             await self._store.change_state(self._id, DownloadState.VERIFYING)
-            self._tell("Verifying the checksum...")
-            await verify_checksum(part, self._request.checksum)
+            self._show_verified(0)
+            try:
+                await verify_checksum(part, self._request.checksum, self._show_verified)
+            finally:
+                self._verified_bytes = None
         # If we are cancelled during this last step, the complete file stays.
         return await finish_first(asyncio.create_task(self._publish(part)))
+
+    def _show_verified(self, count: int) -> None:
+        self._verified_bytes = count
 
     async def _publish(self, part: PartFile) -> Path:
         """Each step is safe on disk before the next one relies on it."""

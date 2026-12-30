@@ -1,4 +1,5 @@
-"""The commands for recorded downloads: `list`, `cancel`, `resume` and `retry`."""
+"""The commands for recorded downloads: `list`, `cancel`, `remove`, `resume` and
+`retry`."""
 
 import asyncio
 from collections.abc import Callable
@@ -217,6 +218,7 @@ def run_continue(
     same_file: bool = False,
     restart: bool = False,
     yes: bool = False,
+    networks: tuple[str, ...] | None = None,
     ask: Ask = ask_user,
 ) -> int:
     agreed = True
@@ -230,6 +232,102 @@ def run_continue(
             told = old is not None and old.check is PartCheck.REPLACED and not yes
             options = ResumeOptions(restart=True, delete_replaced=told)
         if agreed:
-            run_async(continue_file(platform, local, download_id, options, retry=retry))
+            run_async(
+                continue_file(
+                    platform,
+                    local,
+                    download_id,
+                    options,
+                    retry=retry,
+                    networks=networks,
+                )
+            )
+
+    return exit_code_of(action) or (0 if agreed else 1)
+
+
+# `remove` only forgets downloads. No code below touches a downloaded file.
+_FINISHED = frozenset({DownloadState.COMPLETED, DownloadState.CANCELLED})
+
+
+def _check_can_remove(record: DownloadRecord) -> None:
+    if record.state in _FINISHED or record.part is None:
+        return
+    # Even if the file is missing: its drive may only be disconnected.
+    raise DownloadError(
+        f"Download {record.id} is {record.state} and still has an unfinished file: "
+        f"{clean(str(record.part.path))}\nUse `splice cancel {record.id}` first."
+    )
+
+
+def _about_the_file(record: DownloadRecord, *, exists: bool) -> str:
+    if record.state is not DownloadState.COMPLETED or record.final_path is None:
+        return ""
+    path = clean(str(record.final_path))
+    if exists:
+        return f" The file is kept: {path}"
+    return f" Its file was not deleted by Splice, but it is not there now: {path}"
+
+
+async def _remove(store: DownloadStore, local: LocalSystem, download_id: int) -> None:
+    await store.get(download_id)
+    async with hold_or_refuse(local, download_id):
+        record = await store.get(download_id)
+        _check_can_remove(record)
+        path = record.final_path
+        exists = path is not None and await asyncio.to_thread(path.exists)
+        await store.remove(download_id)
+    about = _about_the_file(record, exists=exists)
+    print(f"Download {download_id} is removed from the list.{about}")
+
+
+async def _remove_one(local: LocalSystem, download_id: int) -> None:
+    async with open_store(local) as store:
+        await _remove(store, local, download_id)
+
+
+def run_remove(local: LocalSystem, download_id: int) -> int:
+    return exit_code_of(lambda: run_async(_remove_one(local, download_id)))
+
+
+async def _finished(local: LocalSystem) -> list[DownloadRecord]:
+    async with open_store(local) as store:
+        return [item for item in await store.list_all() if item.state in _FINISHED]
+
+
+async def _remove_all(local: LocalSystem, download_ids: list[int]) -> None:
+    """Only those that the user was asked about."""
+    async with open_store(local) as store:
+        states = {item.id: item.state for item in await store.list_all()}
+        for number in download_ids:
+            # Somebody may have retried or removed one while the question was open.
+            if states.get(number) in _FINISHED:
+                await _remove(store, local, number)
+
+
+def _count_question(records: list[DownloadRecord]) -> str:
+    completed = sum(item.state is DownloadState.COMPLETED for item in records)
+    cancelled = len(records) - completed
+    return (
+        f"This removes {completed} completed and {cancelled} cancelled downloads from "
+        "the list, with their links.\nThe downloaded files are kept on the disk. "
+        "Remove?"
+    )
+
+
+def run_remove_finished(local: LocalSystem, *, yes: bool, ask: Ask = ask_user) -> int:
+    agreed = True
+
+    def action() -> None:
+        nonlocal agreed
+        records = run_async(_finished(local))
+        if not records:
+            print("There are no completed or cancelled downloads.")
+            return
+        agreed = yes or ask(_count_question(records))
+        if agreed:
+            run_async(_remove_all(local, [item.id for item in records]))
+        else:
+            print("Nothing was changed.")
 
     return exit_code_of(action) or (0 if agreed else 1)

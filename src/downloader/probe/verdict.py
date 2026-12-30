@@ -1,6 +1,7 @@
 """Turn what each network saw into one result."""
 
 from collections.abc import Sequence
+from dataclasses import replace
 
 from downloader.probe.models import (
     LinkReport,
@@ -10,7 +11,8 @@ from downloader.probe.models import (
     SingleReason,
 )
 
-_DOWNLOADABLE = {Outcome.RANGES, Outcome.NO_RANGES, Outcome.WRONG_CONTENT_RANGE}
+DOWNLOADABLE = {LinkResult.READY_MULTI, LinkResult.SINGLE_NETWORK}
+USABLE = {Outcome.RANGES, Outcome.NO_RANGES, Outcome.WRONG_CONTENT_RANGE}
 _TRY_LATER = {
     Outcome.TOO_MANY_REQUESTS,
     Outcome.SERVER_BUSY,
@@ -62,8 +64,47 @@ _NO_FILE: dict[LinkResult, tuple[str, str]] = {
 }
 
 
+def downgrade_warning(*, has_checksum: bool) -> str:
+    text = (
+        "This https link redirects to http, which is not encrypted. Others on the way "
+        "can see the file and even change it."
+    )
+    if has_checksum:
+        return f"{text} Your checksum will show at the end if it was changed."
+    return (
+        f"{text} Splice cannot notice that without a checksum. Look for one on an "
+        "https page and use `splice get --checksum`, or find a link that stays on "
+        "https."
+    )
+
+
+def tries_text(check: NetworkCheck) -> str:
+    return f" (tried {check.tries} times)" if check.tries > 1 else ""
+
+
+def failed_networks(report: LinkReport) -> list[str]:
+    """One line for each network that cannot be used now, with the reason."""
+    outcomes = {check.reply.outcome for check in report.checks}
+    # One that sends only whole files is no use next to one that sends parts.
+    good = {Outcome.RANGES} if Outcome.RANGES in outcomes else USABLE
+    return [
+        f"  {check.interface_name}: {check.reply.message}{tries_text(check)}"
+        for check in report.checks
+        if check.reply.outcome not in good
+    ]
+
+
 def judge(url: str, checks: Sequence[NetworkCheck]) -> LinkReport:
-    downloadable = [c for c in checks if c.reply.outcome in _DOWNLOADABLE]
+    report = _judge(url, checks)
+    if report.downgraded and report.result in DOWNLOADABLE:
+        # "Nothing to fix" would be wrong here.
+        advice = "Use a link that stays on https, or download it with a checksum."
+        return replace(report, next_step=advice)
+    return report
+
+
+def _judge(url: str, checks: Sequence[NetworkCheck]) -> LinkReport:
+    downloadable = [c for c in checks if c.reply.outcome in USABLE]
     if not downloadable:
         return _no_file(url, checks)
 

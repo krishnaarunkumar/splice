@@ -60,6 +60,13 @@ Splice asks every network for the first byte of the file, without downloading it
 It prints one result code, what to do next and what each network saw. The exit
 code is 0 if the file can be downloaded. Query strings are not printed.
 
+If a network gets no answer (a timeout, a failed name lookup or a dropped connection),
+it asks up to three times within 15 seconds, and Splice shows that it is trying again. A
+real answer such as 403 or 404 is never asked for twice. `get`, `resume` and
+`replace-link` do the same and print the reason for each network that did not work.
+Once one network works, they wait at most 3 seconds for the others. During a download,
+a late network keeps trying and joins when it gets an answer.
+
 | Result code | Meaning |
 | --- | --- |
 | `ready_multi` | At least two networks can download parts of the file |
@@ -69,6 +76,11 @@ code is 0 if the file can be downloaded. Query strings are not printed.
 | `link_expired_or_missing` | The server has no file there |
 | `unreachable` | No file came; the explanation says whether the server answered |
 | `invalid_url` | Not a usable HTTP or HTTPS address |
+
+If an https link redirects to http, `check` and `get` warn about it: that part is not
+encrypted, so others on the way can see and change the file. Use a link that stays on
+https, or give a checksum. Cookies that a server set over https are never sent to an
+http address, and Splice sends no other private headers.
 
 ## Downloading
 ```sh
@@ -88,6 +100,10 @@ file, the pieces, the average speed while it took part, and how many bytes were
 duplicated or retried. After an error or Ctrl+C the unfinished `.part` file is kept
 and its path is printed. The exit code is 0 if the complete file was saved.
 
+With `--checksum`, Splice reads the finished file, shows the progress and ends with
+"Verified". If the checksum is wrong, the file keeps its `.part` name. Without one, it
+ends with "Complete, checksum not provided".
+
 Splice records its downloads, finished pieces and data usage in
 `~/.local/state/splice/splice.db`. Only you can read this file, because links can hold
 tokens. When a download is complete, the query string of its link is removed.
@@ -101,7 +117,19 @@ uv run splice resume 3             # continue a paused download
 uv run splice retry 3              # try a failed or cancelled one again
 uv run splice resume 3 --restart   # start from zero; asks before deleting
 uv run splice cancel 3             # give up; asks before deleting
+uv run splice remove 3             # take it off the list; the file is kept
+uv run splice remove --finished    # all completed and cancelled ones; asks first
+uv run splice resume 3 --networks usb0   # use other networks from now on, or "all"
+uv run splice replace-link 3 'https://example.com/new-link'   # the old one expired
 ```
+
+`remove` forgets a download and its link, but never deletes a downloaded file. A
+download that still has a `.part` file must be cancelled first. The data that each
+network used each day stays counted, and an ID is never used again.
+
+`replace-link` accepts a new link only if it gives a file with the same size and the
+same strong ETag. If only the size is the same, it needs a checksum from `splice get`,
+and that decides at the end. Otherwise the old link is kept.
 
 Before it continues, Splice checks that the `.part` file is the same file with the
 right size, and that the file on the server has the same size and ETag, or else the
@@ -123,6 +151,7 @@ cannot send parts can only start again from zero.
   still be good. If you are sure, use `splice resume ID --same-file`.
 - **No pause from another terminal:** press Ctrl+C where the download runs.
 - **Links of cancelled downloads** stay in the database, so that `retry` can work.
+  `splice remove` deletes them.
 - **Data usage after a kill:** the last few seconds may be missing from the count.
 - **Usage around midnight:** up to three seconds may be counted for the next day.
 

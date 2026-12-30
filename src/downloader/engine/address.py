@@ -1,6 +1,7 @@
 """The address that one network downloads from. It may be a temporary one."""
 
 import asyncio
+from collections.abc import Callable
 from dataclasses import dataclass, field
 
 import aiohttp
@@ -31,11 +32,18 @@ class Address:
 
 class AddressBook:
     def __init__(
-        self, original: str, current: str, expected: FileVersion, limits: Limits
+        self,
+        original: str,
+        current: str,
+        expected: FileVersion,
+        limits: Limits,
+        on_downgrade: Callable[[], None],
     ) -> None:
         self._original = original
         self._expected = expected
         self._limits = limits
+        # The new address may lead to http, although the first one did not.
+        self._on_downgrade = on_downgrade
         # Held while asking the server, so that several workers whose address
         # expired together send one request instead of one each.
         self._lock = asyncio.Lock()
@@ -47,6 +55,8 @@ class AddressBook:
             if self.current is not failed:
                 return
             reply = await self._ask(session)
+            if reply.downgraded:
+                self._on_downgrade()
             url = _usable_address(reply, self._expected)
             self.current = Address(url, has_worked=False)
 

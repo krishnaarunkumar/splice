@@ -9,8 +9,15 @@ from pathlib import Path
 from downloader import __version__
 from downloader.engine.command import run_get
 from downloader.engine.local_linux import linux_system
-from downloader.engine.manage import run_cancel, run_continue, run_list
+from downloader.engine.manage import (
+    run_cancel,
+    run_continue,
+    run_list,
+    run_remove,
+    run_remove_finished,
+)
 from downloader.engine.models import Checksum, DownloadRequest
+from downloader.engine.replace import run_replace_link
 from downloader.engine.storage import parse_checksum
 from downloader.netif.command import run_networks
 from downloader.netif.platform_linux import linux_platform
@@ -25,6 +32,8 @@ class Command(StrEnum):
     GET = "get"
     LIST = "list"
     NETWORKS = "networks"
+    REMOVE = "remove"
+    REPLACE_LINK = "replace-link"
     RESUME = "resume"
     RETRY = "retry"
     SERVE = "serve"
@@ -46,6 +55,11 @@ def _network_names(text: str) -> tuple[str, ...]:
     if not all(names):
         raise argparse.ArgumentTypeError("give names such as wlan0,usb0")
     return names
+
+
+def _new_networks(text: str) -> tuple[str, ...]:
+    """Like _network_names, and "all" goes back to every network."""
+    return () if text.strip() == "all" else _network_names(text)
 
 
 def _checksum(text: str) -> Checksum:
@@ -92,6 +106,25 @@ def _add_get(subparsers: argparse._SubParsersAction[argparse.ArgumentParser]) ->
     )
 
 
+def _add_remove(
+    subparsers: argparse._SubParsersAction[argparse.ArgumentParser],
+) -> None:
+    remove = subparsers.add_parser(
+        Command.REMOVE,
+        help="remove downloads from the list; downloaded files are kept",
+    )
+    which = remove.add_mutually_exclusive_group(required=True)
+    which.add_argument("id", type=int, nargs="?", help="the number from `splice list`")
+    which.add_argument(
+        "--finished",
+        action="store_true",
+        help="remove every completed and cancelled download; asks first",
+    )
+    remove.add_argument(
+        "--yes", action="store_true", help="do not ask (for scripts, with --finished)"
+    )
+
+
 def _add_yes(parser: argparse.ArgumentParser) -> None:
     parser.add_argument(
         "--yes",
@@ -120,6 +153,12 @@ def _add_continue(
     )
     _add_yes(parser)
     parser.add_argument(
+        "--networks",
+        type=_new_networks,
+        metavar="NAMES",
+        help='use only these from now on, or "all" (default: as chosen before)',
+    )
+    parser.add_argument(
         "--include-virtual",
         action="store_true",
         help="also use virtual interfaces, such as those in the test lab",
@@ -132,6 +171,17 @@ def _add_manage(
     subparsers.add_parser(Command.LIST, help="show every download and its state")
     _add_continue(subparsers, Command.RESUME, "continue a paused download")
     _add_continue(subparsers, Command.RETRY, "try a failed or cancelled one again")
+    _add_remove(subparsers)
+    link = subparsers.add_parser(
+        Command.REPLACE_LINK, help="give a download a new link to the same file"
+    )
+    link.add_argument("id", type=int, help="the number from `splice list`")
+    link.add_argument("url", help="the new http or https link")
+    link.add_argument(
+        "--include-virtual",
+        action="store_true",
+        help="also use virtual interfaces, such as those in the test lab",
+    )
     cancel = subparsers.add_parser(
         Command.CANCEL, help="give up a download and delete its unfinished file"
     )
@@ -203,7 +253,15 @@ def main(argv: Sequence[str] | None = None) -> int:
                 same_file=args.same_file,
                 restart=args.restart,
                 yes=args.yes,
+                networks=args.networks,
             )
+        case Command.REMOVE:
+            if args.finished:
+                return run_remove_finished(local, yes=args.yes)
+            return run_remove(local, args.id)
+        case Command.REPLACE_LINK:
+            platform = linux_platform(include_virtual=args.include_virtual)
+            return run_replace_link(platform, local, args.id, args.url)
         case Command.CANCEL:
             return run_cancel(local, args.id, yes=args.yes)
         case Command.NETWORKS:

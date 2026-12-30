@@ -16,7 +16,14 @@ from downloader.cli import build_parser, main
 from downloader.engine.command import run_get
 from downloader.engine.local import LocalSystem
 from downloader.engine.local_linux import linux_system
-from downloader.engine.manage import ask_user, run_cancel, run_continue, run_list
+from downloader.engine.manage import (
+    ask_user,
+    run_cancel,
+    run_continue,
+    run_list,
+    run_remove,
+    run_remove_finished,
+)
 from downloader.engine.models import DownloadRequest, FileVersion
 from downloader.engine.states import DownloadState
 from downloader.netif.models import NetworkType
@@ -321,7 +328,12 @@ def test_options(
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
+    args = build_parser().parse_args(["resume", "3", "--networks", "all"])
+    assert args.networks == ()
+    args = build_parser().parse_args(["retry", "3", "--networks", "wlan0,usb0"])
+    assert args.networks == ("wlan0", "usb0")
     args = build_parser().parse_args(["resume", "3", "--same-file"])
+    assert args.networks is None
     assert (args.id, args.same_file, args.restart, args.yes) == (3, True, False, False)
     with pytest.raises(SystemExit):
         build_parser().parse_args(["retry", "3", "--same-file", "--restart"])
@@ -331,3 +343,160 @@ def test_options(
     assert main(["cancel", "3", "--yes"]) == 1
     assert main(["list"]) == 0
     assert "No downloads yet" in capsys.readouterr().out
+
+
+def ids(local: LocalSystem) -> list[int]:
+    async def read() -> list[int]:
+        async with open_database(local.state_folder / DATABASE_NAME) as database:
+            return [item.id for item in await DownloadStore(database).list_all()]
+
+    return asyncio.run(read())
+
+
+def used(local: LocalSystem) -> dict[str, int]:
+    async def read() -> dict[str, int]:
+        async with open_database(local.state_folder / DATABASE_NAME) as database:
+            return await DownloadStore(database).used_on(date(2026, 12, 30))
+
+    return asyncio.run(read())
+
+
+def add_completed(local: LocalSystem, folder: Path) -> tuple[int, Path]:
+    """Like a real one: the part file has become the final file."""
+    number = add(local, folder, S.CHECKING, S.DOWNLOADING)
+    final = folder / f"file{number}.bin"
+    (folder / f"file{number}.bin.part").rename(final)
+
+    async def finish() -> None:
+        async with open_database(local.state_folder / DATABASE_NAME) as database:
+            store = DownloadStore(database)
+            await store.set_final_path(number, final)
+            await store.complete(number)
+
+    asyncio.run(finish())
+    return number, final
+
+
+def test_remove_keeps_the_file_and_the_used_data(
+    local: LocalSystem, folder: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    number, final = add_completed(local, folder)
+    before = used(local)
+    assert run_remove(local, number) == 0
+    assert f"The file is kept: {final}" in capsys.readouterr().out
+    assert final.read_bytes() == bytes(1000)
+    assert ids(local) == []
+    assert used(local) == before == {"wlan0": 300}
+    assert run_remove(local, number) == 1
+    assert "no download with the ID 1" in capsys.readouterr().err
+
+
+def test_remove_does_not_claim_that_a_missing_file_is_kept(
+    local: LocalSystem, folder: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    number, final = add_completed(local, folder)
+    final.unlink()
+    assert run_remove(local, number) == 0
+    output = capsys.readouterr().out
+    assert "The file is kept" not in output
+    assert "not there now" in output
+
+
+@pytest.mark.parametrize("states", [[], [S.PAUSED], [S.FAILED]])
+@pytest.mark.parametrize("missing", [False, True])
+def test_remove_refuses_while_there_is_a_part_file(
+    local: LocalSystem,
+    folder: Path,
+    states: list[DownloadState],
+    missing: bool,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    number = add(local, folder, *states)
+    part = folder / "file1.bin.part"
+    if missing:
+        # Perhaps on a USB drive that is not connected now.
+        part.unlink()
+    assert run_remove(local, number) == 1
+    assert "Use `splice cancel 1` first" in capsys.readouterr().err
+    assert ids(local) == [number]
+    assert part.exists() is not missing
+    assert run_cancel(local, number, yes=True, ask=never) == 0
+    assert run_remove(local, number) == 0
+
+
+def test_remove_refuses_a_running_download(
+    local: LocalSystem, folder: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    number = add(local, folder, S.CHECKING)
+    lock = local.locks.try_lock(number)
+    assert lock is not None
+    assert run_remove(local, number) == 1
+    lock.release()
+    assert "running in another terminal" in capsys.readouterr().err
+    assert ids(local) == [number]
+
+
+def test_failed_download_without_a_file_can_be_removed(local: LocalSystem) -> None:
+    async def fail() -> None:
+        async with open_database(local.state_folder / DATABASE_NAME) as database:
+            store = DownloadStore(database)
+            number = (await store.add(DownloadRequest(URL, Path("/")))).id
+            await store.change_state(number, S.FAILED, "No answer.")
+
+    asyncio.run(fail())
+    assert run_remove(local, 1) == 0
+    assert ids(local) == []
+
+
+def test_remove_all_finished(
+    local: LocalSystem, folder: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    assert run_remove_finished(local, yes=False, ask=never) == 0
+    assert "no completed or cancelled" in capsys.readouterr().out
+    finals = [add_completed(local, folder)[1] for _ in range(2)]
+    paused, failed = add(local, folder, S.PAUSED), add(local, folder, S.FAILED)
+    cancelled = add(local, folder, S.PAUSED)
+    run_cancel(local, cancelled, yes=True)
+    before = used(local)
+
+    no = Answer(False)
+    assert run_remove_finished(local, yes=False, ask=no) == 1
+    assert "2 completed and 1 cancelled" in no.questions[0]
+    assert "files are kept on the disk" in no.questions[0]
+    assert len(ids(local)) == 5
+
+    assert run_remove_finished(local, yes=True, ask=never) == 0
+    assert ids(local) == [paused, failed]
+    assert all(final.exists() for final in finals)
+    assert (folder / f"file{paused}.bin.part").exists()
+    assert used(local) == before == {"wlan0": 1500}
+    # The numbers of the removed ones stay unused.
+    assert add(local, folder) == cancelled + 1
+
+
+def test_download_that_was_retried_during_the_question_stays(
+    local: LocalSystem, folder: Path
+) -> None:
+    number = add(local, folder)
+    run_cancel(local, number, yes=True)
+
+    def retry_meanwhile(_: str) -> bool:
+        async def change() -> None:
+            async with open_database(local.state_folder / DATABASE_NAME) as database:
+                await DownloadStore(database).change_state(number, S.QUEUED)
+
+        asyncio.run(change())
+        return True
+
+    assert run_remove_finished(local, yes=False, ask=retry_meanwhile) == 0
+    assert ids(local) == [number]
+
+
+def test_remove_options() -> None:
+    args = build_parser().parse_args(["remove", "3"])
+    assert (args.id, args.finished) == (3, False)
+    args = build_parser().parse_args(["remove", "--finished", "--yes"])
+    assert (args.id, args.finished, args.yes) == (None, True, True)
+    for wrong in ([], ["3", "--finished"]):
+        with pytest.raises(SystemExit):
+            build_parser().parse_args(["remove", *wrong])

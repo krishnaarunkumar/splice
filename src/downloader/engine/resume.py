@@ -177,6 +177,37 @@ def choose_matching(
     )
 
 
+def accept_new_link(
+    saved: FileVersion, checks: Sequence[NetworkCheck], checksum: Checksum | None
+) -> tuple[FileVersion, str | None]:
+    """Gives the version that later replies must match, and perhaps a warning."""
+    if not checks:
+        raise DownloadError(
+            "The new link does not send parts of the file, so it cannot continue this "
+            "download. The old link was kept."
+        )
+    found = [FileVersion.of(check.reply.file) for check in checks if check.reply.file]
+    if any(compare(saved, version) is Match.ETAG for version in found):
+        return saved, None
+    same_size = [version for version in found if version.size == saved.size]
+    if not same_size:
+        raise DownloadError(
+            f"The new link gives another file: it has {found[0].size:,} bytes instead "
+            f"of {saved.size:,}. The old link was kept."
+        )
+    if checksum is None:
+        raise DownloadError(
+            "The new link gives a file of the same size, but not the same ETag, so it "
+            "may be another file. No checksum was given that would show it. The old "
+            "link was kept."
+        )
+    # From now on, the ETag of the new server is the one to compare.
+    return same_size[0], (
+        "Only the size is the same, not the ETag. The checksum will decide at the end: "
+        "if this is another file, the download fails and has to start again."
+    )
+
+
 def was_moved(part: PartRecord, final_path: Path) -> bool:
     """Blocks. True if a kill came between the rename and the last record."""
     try:

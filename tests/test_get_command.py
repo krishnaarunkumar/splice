@@ -1,15 +1,20 @@
 """What `splice get` prints and returns."""
 
 import asyncio
+import hashlib
+import os
+import re
+import threading
 from pathlib import Path
 
 import pytest
 from aiohttp import web
-from engine_fakes import FileServer, is_check, random_file
+from engine_fakes import FileServer, downloading, is_check, random_file
 from link_fakes import networks, serve
 
 from downloader.cli import build_parser
 from downloader.engine.command import (
+    ProgressPrinter,
     format_network_totals,
     format_progress,
     format_size,
@@ -48,6 +53,8 @@ async def test_download_is_reported_without_secrets(
     assert "net0" in output.out
     assert "net1" in output.out
     assert f"Saved: {tmp_path / 'real.bin'}" in output.out
+    assert "Complete, checksum not provided." in output.out
+    assert "Verified" not in output.out
     assert "Duplicated or retried in total: " in output.out
     assert "%" in output.out.partition("Saved: ")[2]
     assert "hidden" not in output.out + output.err
@@ -68,6 +75,60 @@ async def test_failure_is_explained(
     assert code == 1
     assert "splice: The server answered, but the file is not there." in error
     assert "hidden" not in error
+
+
+@pytest.mark.parametrize("right", [True, False])
+async def test_result_of_the_checksum(
+    tmp_path: Path, state: Path, capsys: pytest.CaptureFixture[str], right: bool
+) -> None:
+    server = FileServer(random_file())
+    digest = hashlib.sha256(server.data).hexdigest()
+    given = digest if right else "0" * 64
+    async with serve(server.handle) as base:
+        request = DownloadRequest(
+            f"{base}/f.bin", tmp_path, checksum=Checksum("sha256", given)
+        )
+        code = await asyncio.to_thread(
+            run_get, networks(1), linux_system(state), request
+        )
+    output = capsys.readouterr()
+    assert "not provided" not in output.out
+    if right:
+        assert code == 0
+        assert "Verified: the sha256 checksum is right." in output.out
+    else:
+        assert code == 1
+        assert "Verified:" not in output.out
+        assert f"Expected: {given}" in output.err
+        assert f"Found:    {digest}" in output.err
+        # Trying again could not help, so it is not offered.
+        assert "Start again from zero: `splice retry 1 --restart`" in output.out
+        assert "Try again" not in output.out
+
+
+async def test_checksum_progress(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    server = FileServer(random_file())
+    good = Checksum("sha256", hashlib.sha256(server.data).hexdigest())
+    seen: list[str] = []
+    threads: set[int] = set()
+    real = os.pread
+
+    def pread(descriptor: int, size: int, offset: int) -> bytes:
+        threads.add(threading.get_ident())
+        seen.append(format_progress(download.progress())[0])
+        return real(descriptor, size, offset)
+
+    monkeypatch.setattr("downloader.engine.storage._HASH_STEP", 1_000_000)
+    monkeypatch.setattr(os, "pread", pread)
+    async with downloading(server, tmp_path, checksum=good) as (download, _):
+        result = await download.run()
+        assert download.progress().verified_bytes is None
+    assert result.verified == "sha256"
+    assert threading.get_ident() not in threads
+    percents = [line.split()[3] for line in seen]
+    assert percents == ["0%", "32%", "65%", "97%", "100%"]
 
 
 async def test_kept_file_is_named_after_a_failure(
@@ -118,6 +179,37 @@ def test_progress_lines() -> None:
     assert "5.0 MB used" in lines[1]
     assert "3 pieces  waiting (The server is busy (HTTP 429))" in lines[1]
     assert "size unknown" in format_progress(Progress(5, None, ()))[0]
+
+
+def on_screen(output: str) -> list[str]:
+    """What a terminal shows, for the few control codes that we use."""
+    rows, row, column = [""], 0, 0
+    codes = r"(\x1b\[(?:\?7[lh]|J|(\d+)A)|\r|\n)|([^\x1b\r\n]+)"
+    for code, count, text in re.findall(codes, output):
+        if text:
+            rows[row] = rows[row][:column].ljust(column) + text
+            column += len(text)
+        elif code == "\r":
+            column = 0
+        elif code == "\n":
+            row, column = row + 1, 0
+            rows += [""] * (row + 1 - len(rows))
+        elif count:
+            row -= int(count)
+        elif code.endswith("J"):
+            rows[row:] = [rows[row][:column]]
+    return [line for line in rows if line]
+
+
+def test_nothing_is_left_of_the_progress_after_ctrl_c(
+    capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr("sys.stdout.isatty", lambda: True)
+    printer = ProgressPrinter()
+    printer.show(Progress(52, 100, ()))
+    print("^C", end="")  # the terminal does this, not Splice
+    printer.tell("The unfinished file is kept")
+    assert on_screen(capsys.readouterr().out) == ["The unfinished file is kept"]
 
 
 def totals(name: str, saved: int, pieces: int, extra: int) -> NetworkProgress:

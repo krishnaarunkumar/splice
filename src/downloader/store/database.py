@@ -56,6 +56,9 @@ def _connect(path: Path) -> sqlite3.Connection:
         # A commit returns only after it is safely on disk.
         connection.execute("PRAGMA synchronous = FULL")
         connection.execute("PRAGMA foreign_keys = ON")
+        # Overwrite what is deleted. Otherwise a removed link, perhaps with a token,
+        # could still be read from the file.
+        connection.execute("PRAGMA secure_delete = ON")
         migrate(connection)
     except BaseException:
         connection.close()

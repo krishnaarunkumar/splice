@@ -112,15 +112,16 @@ def test_long_names_leave_room_for_the_ending() -> None:
 
 async def test_checksum(tmp_path: Path) -> None:
     good = Checksum("sha256", hashlib.sha256(b"data").hexdigest())
+    seen: list[int] = []
     async with opened(tmp_path, "good", 4) as part:
         await asyncio.to_thread(write_at, part, b"data", 0)
-        await verify_checksum(part, good)
+        await verify_checksum(part, good, seen.append)
         await asyncio.to_thread(publish, part)
 
     async def wrong() -> None:
         async with opened(tmp_path, "bad", 4) as part:
             await asyncio.to_thread(write_at, part, b"dada", 0)
-            await verify_checksum(part, good)
+            await verify_checksum(part, good, seen.append)
 
     with pytest.raises(ChecksumMismatchError):
         await wrong()

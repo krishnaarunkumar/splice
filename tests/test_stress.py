@@ -22,6 +22,7 @@ from downloader.engine.models import Limits
 from downloader.engine.pieces import choose_piece_size, split_file
 from downloader.engine.states import DownloadState
 from downloader.engine.storage import PartFile, write_at
+from downloader.probe.models import CheckLimits
 
 # Batches can run side by side: pytest tests/test_stress.py -k 'batch0'
 BATCHES = 4
@@ -42,6 +43,7 @@ LIMITS = Limits(
     no_network_seconds=30,
     poll_seconds=0.02,
     check_seconds=5,
+    link_check=CheckLimits(total_seconds=5, first_wait=0.005, grace_seconds=0.2),
     duplicate_after=0,
 )
 
@@ -161,13 +163,21 @@ async def test_every_piece_is_accepted_exactly_once(
             await check_cancelled(folder, trouble.server.data)
             return
         check_saved(running.result(), trouble.server)
-        piece_size = choose_piece_size(size, CONNECTIONS * NETWORKS)
+        saved = await saved_state(folder)
+        # A network may be gone before the link check, so the size is not always the
+        # one for all of them.
+        assert saved.record.part is not None
+        piece_size = saved.record.part.piece_size
+        assert piece_size in {
+            choose_piece_size(size, CONNECTIONS * count)
+            for count in range(1, NETWORKS + 1)
+        }
+        assert piece_size is not None
         expected = [(item.start, item.size) for item in split_file(size, piece_size)]
         assert sorted(writes[folder]) == expected
         assert sum(item.pieces for item in download.progress().networks) == len(
             expected
         )
-        saved = await saved_state(folder)
         assert saved.record.state is DownloadState.COMPLETED
         assert saved.pieces == set(range(len(expected)))
         assert saved.total("saved_bytes") == size

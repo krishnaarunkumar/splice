@@ -20,6 +20,7 @@ from downloader.engine.local import LocalSystem
 from downloader.engine.models import DownloadError, DownloadRequest
 from downloader.engine.resume import ResumeOptions
 from downloader.engine.states import DownloadState
+from downloader.engine.storage import ChecksumMismatchError
 from downloader.netif.command import flatten_errors
 from downloader.netif.source import (
     Platform,
@@ -57,6 +58,13 @@ def _network_line(item: NetworkProgress, name_width: int) -> str:
 
 def format_progress(progress: Progress) -> list[str]:
     done, total = progress.done_bytes, progress.total_bytes
+    if progress.verified_bytes is not None:
+        # Everything is downloaded now, so this is about the disk and not the networks.
+        percent = progress.verified_bytes * 100 // max(done, 1)
+        return [
+            f"Verifying the checksum: {percent}%  "
+            f"{format_size(progress.verified_bytes)} of {format_size(done)}"
+        ]
     speed = sum(item.speed for item in progress.networks)
     if total:
         # Rounded down, so that 100% really means everything.
@@ -94,7 +102,9 @@ class ProgressPrinter:
 
     def _erase(self) -> None:
         if self._drawn:
-            print(f"\x1b[{self._drawn}A\x1b[J", end="")
+            # Back to the first column too: Ctrl+C makes the terminal print "^C", and
+            # erasing would then start after it.
+            print(f"\r\x1b[{self._drawn}A\x1b[J", end="")
             self._drawn = 0
 
     async def keep_showing(self, download: Download) -> None:
@@ -123,6 +133,18 @@ def format_network_totals(networks: Sequence[NetworkProgress]) -> list[str]:
     return lines
 
 
+def _verdict(result: DownloadResult) -> str:
+    """Never call a file verified if nothing was compared."""
+    if result.verified:
+        return f"Verified: the {result.verified} checksum is right."
+    text = "Complete, checksum not provided."
+    if result.downgraded:
+        text += (
+            " Warning: the file came over http and may have been changed on the way."
+        )
+    return text
+
+
 def _summary(result: DownloadResult, seconds: float) -> str:
     new = result.size - result.earlier_bytes
     speed = format_size(new / max(seconds, 0.001))
@@ -132,7 +154,7 @@ def _summary(result: DownloadResult, seconds: float) -> str:
         else ""
     )
     return (
-        f"Saved: {clean(str(result.path))}\n"
+        f"Saved: {clean(str(result.path))}\n{_verdict(result)}\n"
         f"{earlier}{new:,} bytes in {seconds:.1f} s ({speed}/s). "
         f"Data used: {result.bytes_used:,} bytes."
     )
@@ -173,16 +195,37 @@ async def continue_file(
     options: ResumeOptions,
     *,
     retry: bool,
+    networks: tuple[str, ...] | None = None,
 ) -> None:
+    """`networks` replaces the earlier choice. Empty means every network."""
     async with open_store(local) as store:
         await store.get(download_id)
         async with hold_or_refuse(local, download_id):
             state = (await store.get(download_id)).state
             check_can_continue(download_id, state, retry=retry)
+            if networks is not None:
+                await _change_networks(platform, store, download_id, networks)
             if state is not DownloadState.QUEUED:
                 await store.change_state(download_id, DownloadState.QUEUED)
             record = await store.get(download_id)
             await _download(platform, local, store, record, options)
+
+
+async def _change_networks(
+    platform: Platform,
+    store: DownloadStore,
+    download_id: int,
+    networks: tuple[str, ...],
+) -> None:
+    if networks:
+        # Before anything is changed, so that a wrong name does no harm.
+        found = await platform.network_source.list_interfaces()
+        if not any(interface.name in networks for interface in found):
+            raise DownloadError(
+                f"Not connected: {', '.join(networks)}. Run `splice networks` to see "
+                "the names."
+            )
+    await store.set_networks(download_id, networks or None)
 
 
 def check_can_continue(download_id: int, state: DownloadState, *, retry: bool) -> None:
@@ -215,24 +258,31 @@ async def _download(
     printer.tell(f"Download {record.id}: checking the link on every network...")
     try:
         await _show_until_done(download, printer)
-    except BaseException:
+    except BaseException as error:
         if download.unfinished is not None:
             kept = clean(str(download.unfinished))
             printer.tell(f"The unfinished file is kept: {kept}")
         # A broken database is already the reason why we are here.
         with suppress(StoreError):
-            if hint := _next_step(await store.get(record.id)):
+            if hint := _next_step(await store.get(record.id), error):
                 printer.tell(hint)
         raise
 
 
-def _next_step(record: DownloadRecord) -> str | None:
+def _next_step(record: DownloadRecord, error: BaseException) -> str | None:
     number = record.id
+    group = error if isinstance(error, BaseExceptionGroup) else None
+    if group and group.subgroup(ChecksumMismatchError):
+        # Trying again would only read the same wrong file once more.
+        return f"Start again from zero: `splice retry {number} --restart`."
     if record.state is DownloadState.FAILED:
-        return (
+        text = (
             f"Try again: `splice retry {number}`. "
             f"Start again from zero: `splice retry {number} --restart`."
         )
+        if record.part is not None and record.part.piece_size is not None:
+            text += f"\nIf the link expired: `splice replace-link {number} NEW_LINK`."
+        return text
     if record.state is DownloadState.COMPLETED:
         # Ctrl+C came during the very last step.
         return f"The download is complete: {clean(str(record.final_path))}"

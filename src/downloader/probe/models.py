@@ -83,6 +83,38 @@ class Reply:
     retry_after: str | None = None
     # A server can answer without a status, for example with a bad certificate.
     answered: bool = False
+    # An https address redirected to http somewhere on the way.
+    downgraded: bool = False
+
+
+@dataclass(frozen=True, slots=True)
+class CheckLimits:
+    """How long to ask for a link, and how often."""
+
+    # For one network: every try, wait and redirect together.
+    total_seconds: float = 15.0
+    # DNS, TCP and TLS of one connection. A stuck one is soon tried again, but a
+    # connected server that is slow to answer may use all the time that is left.
+    connect_seconds: float = 5.0
+    tries: int = 3
+    # Doubled after each try.
+    first_wait: float = 0.5
+    # How long to wait for the others once a network works. None: until they end.
+    grace_seconds: float | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class Retry:
+    """A network got no answer and will ask again."""
+
+    interface_name: str
+    reason: str
+    next_try: int
+    tries: int
+
+    @property
+    def note(self) -> str:
+        return f"{self.reason}. Trying again ({self.next_try} of {self.tries})"
 
 
 @dataclass(frozen=True, slots=True)
@@ -90,6 +122,9 @@ class NetworkCheck:
     interface_name: str
     network_type: NetworkType
     reply: Reply
+    tries: int = 1
+    # We stopped waiting because another network works. It may still be fine.
+    unfinished: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -102,3 +137,7 @@ class LinkReport:
     checks: tuple[NetworkCheck, ...] = ()
     reason: SingleReason | None = None
     warning: str | None = None
+
+    @property
+    def downgraded(self) -> bool:
+        return any(check.reply.downgraded for check in self.checks)

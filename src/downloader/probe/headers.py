@@ -35,6 +35,11 @@ def is_web_address(url: str) -> bool:
     )
 
 
+def is_downgrade(source: str, target: str) -> bool:
+    """True if a redirect leaves encryption behind."""
+    return urlsplit(source).scheme == "https" and urlsplit(target).scheme == "http"
+
+
 def redact_url(url: str) -> str:
     """Make an address safe to show: no query string, fragment or password."""
     parts = urlsplit(url)

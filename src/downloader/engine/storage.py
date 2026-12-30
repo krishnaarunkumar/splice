@@ -292,7 +292,9 @@ def parse_checksum(text: str) -> Checksum:
     return Checksum(algorithm, digest)
 
 
-async def verify_checksum(part: PartFile, expected: Checksum) -> None:
+async def verify_checksum(
+    part: PartFile, expected: Checksum, on_progress: Callable[[int], None]
+) -> None:
     """In steps, so that Ctrl+C does not have to wait for a large file."""
     digest = hashlib.new(expected.algorithm, usedforsecurity=False)
 
@@ -305,10 +307,12 @@ async def verify_checksum(part: PartFile, expected: Checksum) -> None:
     try:
         while count := await _in_thread(add, offset):
             offset += count
+            on_progress(offset)
     except OSError as error:
         raise _explain(error) from error
     if digest.hexdigest() != expected.digest:
         raise ChecksumMismatchError(
             f"The {expected.algorithm} checksum is wrong, so this is not the file "
-            f"you expected."
+            f"you expected.\n  Expected: {expected.digest}\n"
+            f"  Found:    {digest.hexdigest()}"
         )

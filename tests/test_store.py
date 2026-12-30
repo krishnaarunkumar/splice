@@ -150,6 +150,55 @@ async def test_new_part_forgets_pieces_but_not_used_data(
     assert await store.usage(number) == [wifi(MONDAY, 100)]
 
 
+async def test_removing_keeps_what_each_network_used_each_day(
+    store: DownloadStore, tmp_path: Path
+) -> None:
+    usb = Usage("usb0", NetworkType.USB_TETHER, TUESDAY, bytes_used=7)
+    numbers = []
+    for _ in range(3):
+        number = (await store.add(DownloadRequest(URL, tmp_path))).id
+        await store.save_progress(
+            number, [0], [wifi(MONDAY, 5), wifi(TUESDAY, 10), usb]
+        )
+        numbers.append(number)
+    monday, tuesday = {"wlan0": 15}, {"wlan0": 30, "usb0": 21}
+    # The rows of two removed downloads have to be added up, not replaced.
+    for removed in [None, *numbers]:
+        if removed is not None:
+            await store.remove(removed)
+        assert await store.used_on(MONDAY) == monday
+        assert await store.used_on(TUESDAY) == tuesday
+    assert await store.list_all() == []
+    assert await store.completed_pieces(numbers[0]) == set()
+
+
+async def test_ids_are_never_used_again(path: Path, tmp_path: Path) -> None:
+    for expected in (1, 2, 3):
+        # Also not after closing, when the newest download is the removed one.
+        async with open_database(path) as database:
+            store = DownloadStore(database)
+            assert (await store.add(DownloadRequest(URL, tmp_path))).id == expected
+            await store.remove(expected)
+
+
+def stored_bytes(path: Path) -> bytes:
+    """Everything in the database file and the files that SQLite puts next to it."""
+    return b"".join(item.read_bytes() for item in path.parent.iterdir())
+
+
+async def test_removed_link_cannot_be_found_in_the_files(
+    path: Path, tmp_path: Path
+) -> None:
+    async with open_database(path) as database:
+        store = DownloadStore(database)
+        number = (await store.add(DownloadRequest(URL, tmp_path))).id
+        await store.add(DownloadRequest("https://example.com/other", tmp_path))
+    assert b"token=secret" in stored_bytes(path)
+    async with open_database(path) as database:
+        await DownloadStore(database).remove(number)
+    assert b"secret" not in stored_bytes(path)
+
+
 async def test_all_work_uses_one_other_thread(database: Database) -> None:
     async with asyncio.TaskGroup() as group:
         tasks = [
@@ -211,6 +260,21 @@ def test_migrations_run_once_and_in_order() -> None:
         migrate(connection, steps)
         assert version_of(connection) == 2
         assert connection.execute("SELECT * FROM a").fetchall() == [(1, None)]
+
+
+def test_old_database_is_migrated_with_its_data() -> None:
+    with closing(sqlite3.connect(":memory:", autocommit=True)) as connection:
+        migrate(connection, MIGRATIONS[:1])
+        connection.execute(
+            "INSERT INTO downloads (created_at, state, url, folder, connections)"
+            " VALUES ('now', 'paused', 'https://a/b', x'2f', 2)"
+        )
+        migrate(connection)
+        assert version_of(connection) == len(MIGRATIONS)
+        assert connection.execute("SELECT id, state FROM downloads").fetchall() == [
+            (1, "paused")
+        ]
+        assert connection.execute("SELECT * FROM removed_usage").fetchall() == []
 
 
 def test_failed_migration_changes_nothing() -> None:

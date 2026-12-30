@@ -60,8 +60,22 @@ _FIRST = (
     "CREATE TABLE settings (name TEXT PRIMARY KEY, value TEXT NOT NULL) STRICT",
 )
 
+# The usage of removed downloads. Data limits still need it, but nothing else about
+# those downloads is kept.
+_SECOND = (
+    """
+    CREATE TABLE removed_usage (
+        network TEXT NOT NULL,
+        day TEXT NOT NULL,
+        type TEXT NOT NULL,
+        bytes_used INTEGER NOT NULL,
+        PRIMARY KEY (network, day)
+    ) STRICT, WITHOUT ROWID
+    """,
+)
+
 # Migration 1 is the first item. Add new ones at the end.
-MIGRATIONS: Sequence[Sequence[str]] = (_FIRST,)
+MIGRATIONS: Sequence[Sequence[str]] = (_FIRST, _SECOND)
 
 
 @contextmanager

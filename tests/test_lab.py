@@ -16,13 +16,14 @@ from downloader.engine.downloader import Download, DownloadResult
 from downloader.engine.local_linux import LinuxDisk
 from downloader.engine.models import DownloadRequest, Limits
 from downloader.engine.storage import PartFile, write_at
+from downloader.engine.tasks import finish_first
 from downloader.netif.models import NetworkInterface, Reachability
 from downloader.netif.platform_linux import linux_platform
 from downloader.netif.reachability import check_internet
 from downloader.netif.session import open_session
 from downloader.netif.watcher import NetworkMonitor
 from downloader.probe.checker import check_link
-from downloader.probe.models import LinkResult
+from downloader.probe.models import CheckLimits, LinkResult
 from downloader.store.database import open_database
 from downloader.store.downloads import DownloadStore
 
@@ -52,12 +53,16 @@ async def control(lab: Path) -> AsyncIterator[Control]:
         (lab / "control").write_text(f"{action} {name}\n")
         assert (lab / "reply").read_text() == "ok\n"
 
-    async def change(action: str, name: str) -> None:
+    async def send_and_note(action: str, name: str) -> None:
         await asyncio.to_thread(send, action, name)
         if action in opposite:
             undo.append((opposite[action], name))
         else:
             undo.remove((action, name))
+
+    async def change(action: str, name: str) -> None:
+        # A cancelled test must not leave a change behind that nobody undoes.
+        await finish_first(asyncio.create_task(send_and_note(action, name)))
 
     yield change
     for action, name in undo:
@@ -250,7 +255,9 @@ async def test_download_over_three_networks(
     lab: Path, tmp_path: Path, new_download: Start
 ) -> None:
     before = {name: received_bytes(name) for name in NAMES}
-    download = await new_download(tmp_path)
+    # Wait for every network, or this small file may be done before a slow one joins.
+    limits = Limits(link_check=CheckLimits())
+    download = await new_download(tmp_path, limits)
     result = await download.run()
     assert same_as_original(lab, result)
     for item in download.progress().networks:

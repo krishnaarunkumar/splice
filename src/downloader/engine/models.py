@@ -1,9 +1,9 @@
 """The data that the download engine works with."""
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
-from downloader.probe.models import FileInfo
+from downloader.probe.models import CheckLimits, FileInfo
 
 
 class DownloadError(Exception):
@@ -93,7 +93,12 @@ class Limits:
     piece_failures: int = 10
     no_network_seconds: float = 60.0
     poll_seconds: float = 1.0
+    # For asking the link again during the download.
     check_seconds: float = 15.0
+    # A network that is left behind keeps trying while the others download.
+    link_check: CheckLimits = field(
+        default_factory=lambda: CheckLimits(grace_seconds=3.0)
+    )
     # How often data usage is saved. A kill loses at most this much of the count.
     usage_seconds: float = 3.0
     # How long a piece must run before another network may fetch it as well.

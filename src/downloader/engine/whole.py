@@ -2,7 +2,7 @@
 
 import asyncio
 import random
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 
 import aiohttp
 
@@ -43,6 +43,7 @@ class WholeDownload:
         part: PartFile,
         checkpoint: Checkpoint,
         limits: Limits,
+        on_downgrade: Callable[[], None],
     ) -> None:
         self._platform = platform
         self._url = url
@@ -51,6 +52,7 @@ class WholeDownload:
         self._part = part
         self._checkpoint = checkpoint
         self._limits = limits
+        self._on_downgrade = on_downgrade
         self.done_bytes = 0
 
     async def run(self) -> None:
@@ -128,6 +130,8 @@ class WholeDownload:
     async def _renew(self, session: aiohttp.ClientSession) -> str:
         async with asyncio.timeout(self._limits.check_seconds):
             reply = await request_link(session, Trace(self._url))
+        if reply.downgraded:
+            self._on_downgrade()
         if reply.outcome in _REFUSED:
             raise NetworkRefusedError(reply.message)
         if reply.file is None or reply.final_url is None:

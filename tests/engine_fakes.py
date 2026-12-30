@@ -15,11 +15,12 @@ from link_fakes import networks, serve
 
 from downloader.engine.downloader import Download, DownloadResult
 from downloader.engine.local import Disk
-from downloader.engine.local_linux import LinuxDisk
+from downloader.engine.local_linux import LinuxDisk, linux_system
 from downloader.engine.models import Checksum, DownloadRequest, Limits
 from downloader.engine.resume import ResumeOptions
 from downloader.engine.states import DownloadState
 from downloader.netif.source import Platform
+from downloader.probe.models import CheckLimits
 from downloader.store.database import open_database
 from downloader.store.downloads import DownloadStore
 from downloader.store.models import DownloadRecord, Usage
@@ -33,6 +34,7 @@ QUICK = Limits(
     no_network_seconds=0.4,
     poll_seconds=0.02,
     check_seconds=2,
+    link_check=CheckLimits(total_seconds=2, first_wait=0.01, grace_seconds=0.5),
     duplicate_after=0.05,
     usage_seconds=0.05,
 )
@@ -114,6 +116,7 @@ async def downloading(
     checksum: Checksum | None = None,
     chosen: tuple[str, ...] | None = None,
     disk: Disk | None = None,
+    url: str | None = None,
 ) -> AsyncIterator[tuple[Download, list[str]]]:
     told: list[str] = []
     async with (
@@ -122,7 +125,7 @@ async def downloading(
     ):
         store = DownloadStore(database)
         record = await store.add(
-            DownloadRequest(base + path, folder, chosen, connections, checksum)
+            DownloadRequest(url or base + path, folder, chosen, connections, checksum)
         )
         yield (
             Download(
@@ -140,7 +143,10 @@ async def downloading(
 class Bench:
     """One download that can be run several times, as after a kill or a pause."""
 
-    def __init__(self, store: DownloadStore, number: int, platform: Platform) -> None:
+    def __init__(
+        self, store: DownloadStore, number: int, platform: Platform, state: Path
+    ) -> None:
+        self.local = linux_system(state)
         self.store = store
         self.number = number
         self.platform = platform
@@ -190,7 +196,9 @@ async def bench(
         store = DownloadStore(database)
         request = DownloadRequest(f"{base}/file.bin", folder, checksum=checksum)
         record = await store.add(request)
-        yield Bench(store, record.id, platform or networks(2))
+        yield Bench(
+            store, record.id, platform or networks(2), _database_of(folder).parent
+        )
 
 
 def _database_of(folder: Path) -> Path:

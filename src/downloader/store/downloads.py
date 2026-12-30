@@ -33,6 +33,11 @@ def _path(value: bytes) -> Path:
     return Path(os.fsdecode(value))
 
 
+def _networks_text(networks: tuple[str, ...] | None) -> str | None:
+    """None means every network."""
+    return None if networks is None else json.dumps(networks)
+
+
 def _request(row: sqlite3.Row) -> DownloadRequest:
     networks = row["networks"]
     algorithm = row["checksum_algorithm"]
@@ -99,7 +104,7 @@ class DownloadStore:
     async def add(self, request: DownloadRequest) -> DownloadRecord:
         checksum = request.checksum
         options = (
-            None if request.networks is None else json.dumps(request.networks),
+            _networks_text(request.networks),
             request.connections,
             checksum.algorithm if checksum else None,
             checksum.digest if checksum else None,
@@ -190,6 +195,37 @@ class DownloadStore:
 
         await self._database.run(work)
 
+    async def replace_link(
+        self, download_id: int, url: str, version: FileVersion
+    ) -> None:
+        def work(connection: sqlite3.Connection) -> None:
+            with transaction(connection):
+                connection.execute(
+                    "UPDATE downloads SET url = ?, size = ?, etag = ?,"
+                    " last_modified = ? WHERE id = ?",
+                    (
+                        url,
+                        version.size,
+                        version.etag,
+                        version.last_modified,
+                        download_id,
+                    ),
+                )
+
+        await self._database.run(work)
+
+    async def set_networks(
+        self, download_id: int, networks: tuple[str, ...] | None
+    ) -> None:
+        def work(connection: sqlite3.Connection) -> None:
+            with transaction(connection):
+                connection.execute(
+                    "UPDATE downloads SET networks = ? WHERE id = ?",
+                    (_networks_text(networks), download_id),
+                )
+
+        await self._database.run(work)
+
     async def cancel(self, download_id: int) -> None:
         """Forget the file and its pieces. The used data stays counted."""
 
@@ -207,6 +243,43 @@ class DownloadStore:
                 _forget_pieces(connection, download_id)
 
         await self._database.run(work)
+
+    async def remove(self, download_id: int) -> None:
+        """Forget a download, but not the data that it used.
+
+        Its ID is never given to another one, because of AUTOINCREMENT.
+        """
+
+        def work(connection: sqlite3.Connection) -> None:
+            with transaction(connection):
+                _find(connection, download_id)
+                connection.execute(
+                    "INSERT INTO removed_usage (network, day, type, bytes_used)"
+                    " SELECT network, day, type, bytes_used FROM usage"
+                    " WHERE download_id = ?"
+                    " ON CONFLICT DO UPDATE SET type = excluded.type,"
+                    " bytes_used = bytes_used + excluded.bytes_used",
+                    (download_id,),
+                )
+                # This also deletes its rows in `pieces` and `usage`.
+                connection.execute("DELETE FROM downloads WHERE id = ?", (download_id,))
+
+        await self._database.run(work)
+
+    async def used_on(self, day: date) -> dict[str, int]:
+        """All bytes of each network on one day, also of removed downloads."""
+
+        def work(connection: sqlite3.Connection) -> dict[str, int]:
+            rows = connection.execute(
+                "SELECT network, SUM(bytes_used) AS used FROM ("
+                " SELECT network, day, bytes_used FROM usage"
+                " UNION ALL SELECT network, day, bytes_used FROM removed_usage"
+                ") WHERE day = ? GROUP BY network",
+                (day.isoformat(),),
+            )
+            return {row["network"]: row["used"] for row in rows}
+
+        return await self._database.run(work)
 
     async def set_final_path(self, download_id: int, path: Path | None) -> None:
         def work(connection: sqlite3.Connection) -> None:

@@ -8,6 +8,7 @@ from link_fakes import Handler, networks, part, serve, source_address
 
 from downloader.probe.checker import check_link
 from downloader.probe.models import (
+    CheckLimits,
     LinkReport,
     LinkResult,
     Outcome,
@@ -18,11 +19,15 @@ from downloader.probe.request import MAX_REDIRECTS
 FIRST = source_address(0)
 
 
+def quick(seconds: float) -> CheckLimits:
+    return CheckLimits(total_seconds=seconds, first_wait=0.01)
+
+
 async def check(
     handler: Handler, path: str = "/file.bin", count: int = 2, seconds: float = 5
 ) -> LinkReport:
     async with serve(handler) as base:
-        return await check_link(networks(count), base + path, seconds=seconds)
+        return await check_link(networks(count), base + path, limits=quick(seconds))
 
 
 def outcomes(report: LinkReport) -> list[Outcome]:
@@ -290,7 +295,7 @@ async def test_hanging_server(working: int) -> None:
         return part()
 
     async with serve(handler) as base:
-        report = await check_link(networks(2), f"{base}/f", seconds=0.3)
+        report = await check_link(networks(2), f"{base}/f", limits=quick(0.3))
         release.set()
     assert outcomes(report)[1] is Outcome.TIMED_OUT
     if working:
@@ -301,7 +306,7 @@ async def test_hanging_server(working: int) -> None:
 
 
 async def test_refused_connection() -> None:
-    report = await check_link(networks(2), "http://127.0.0.1:1/f")
+    report = await check_link(networks(2), "http://127.0.0.1:1/f", limits=quick(5))
     assert outcomes(report) == [Outcome.CONNECTION_FAILED] * 2
     assert report.result is LinkResult.UNREACHABLE
 
