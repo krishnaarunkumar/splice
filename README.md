@@ -3,8 +3,8 @@
 A multi-network download manager for Linux (final-year MCA project).
 
 **Status:** Splice can find your networks, check a link and download a file over all
-of them at once, from the command line. It cannot resume a stopped download yet, and
-the dashboard is not built.
+of them at once, from the command line. It keeps a stopped download, but cannot resume
+it yet, and the dashboard is not built.
 
 ## Problem
 A computer often has more than one way to reach the internet: Wi-Fi, a cable and
@@ -85,8 +85,20 @@ The progress shows the speed, data used and pieces of each network. "Data used"
 includes pieces that failed or were fetched twice, but not HTTP headers or
 encryption. At the end, Splice prints for each network the bytes and the share of the
 file, the pieces, the average speed while it took part, and how many bytes were
-duplicated or retried. After an error or Ctrl+C the unfinished file is deleted. The exit code is
-0 if the complete file was saved.
+duplicated or retried. After an error or Ctrl+C the unfinished `.part` file is kept
+and its path is printed. The exit code is 0 if the complete file was saved.
+
+Splice records its downloads, finished pieces and data usage in
+`~/.local/state/splice/splice.db`. Only you can read this file, because links can hold
+tokens. When a download is complete, the query string of its link is removed.
+
+## Known limits
+- **FAT and exFAT drives:** Splice recognises an unfinished file by its inode number.
+  On these drives, common for USB sticks, the number can change when the drive is
+  connected again. Splice then cannot tell whether it is the same file, although it may
+  still be good.
+- **Data usage after a kill:** the last few seconds may be missing from the count.
+- **Usage around midnight:** up to three seconds may be counted for the next day.
 
 ## Test lab
 The lab simulates three networks with different speed, delay and packet loss. It

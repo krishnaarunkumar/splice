@@ -5,23 +5,42 @@ import errno
 import hashlib
 import os
 import threading
+from contextlib import AbstractAsyncContextManager
 from pathlib import Path
 
 import pytest
 
 from downloader.engine import storage
+from downloader.engine.local_linux import LinuxDisk
 from downloader.engine.models import Checksum
 from downloader.engine.storage import (
     ChecksumMismatchError,
+    PartFile,
     StorageError,
+    move_to_reserved,
     numbered_name,
     open_part_file,
     parse_checksum,
-    publish,
+    reserve_name,
     verify_checksum,
     write_at,
 )
 from downloader.engine.tasks import finish_first
+
+
+def opened(
+    folder: Path, name: str, size: int | None
+) -> AbstractAsyncContextManager[PartFile]:
+    async def remember(_: PartFile) -> None:
+        pass
+
+    return open_part_file(folder, name, size, LinuxDisk(), remember)
+
+
+def publish(part: PartFile) -> Path:
+    target = reserve_name(part)
+    move_to_reserved(part, target)
+    return target
 
 
 async def test_short_writes_are_continued(
@@ -34,7 +53,7 @@ async def test_short_writes_are_continued(
 
     monkeypatch.setattr(os, "pwrite", short)
     data = os.urandom(100)
-    async with open_part_file(tmp_path, "a.bin", 100) as part:
+    async with opened(tmp_path, "a.bin", 100) as part:
         await asyncio.to_thread(write_at, part, data[50:], 50)
         await asyncio.to_thread(write_at, part, data[:50], 0)
         path = await asyncio.to_thread(publish, part)
@@ -43,7 +62,7 @@ async def test_short_writes_are_continued(
     assert os.listdir(tmp_path) == ["a.bin"]
 
 
-async def test_full_disk_is_explained_and_cleaned_up(
+async def test_full_disk_is_explained_and_the_file_kept(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     def full(*_: object) -> int:
@@ -51,28 +70,28 @@ async def test_full_disk_is_explained_and_cleaned_up(
 
     monkeypatch.setattr(os, "pwrite", full)
     with pytest.raises(StorageError, match="disk is full"):
-        async with open_part_file(tmp_path, "a.bin", 1) as part:
+        async with opened(tmp_path, "a.bin", 1) as part:
             await asyncio.to_thread(write_at, part, b"x", 0)
-    assert os.listdir(tmp_path) == []
+    assert os.listdir(tmp_path) == ["a.bin.part"]
 
 
 async def test_too_little_space_is_noticed_first(tmp_path: Path) -> None:
     with pytest.raises(StorageError, match="Not enough free disk space"):
-        async with open_part_file(tmp_path, "a.bin", 2**62):
+        async with opened(tmp_path, "a.bin", 2**62):
             pass
     assert os.listdir(tmp_path) == []
 
 
 async def test_missing_folder(tmp_path: Path) -> None:
     with pytest.raises(StorageError, match="does not exist"):
-        async with open_part_file(tmp_path / "no", "a.bin", 1):
+        async with opened(tmp_path / "no", "a.bin", 1):
             pass
 
 
 async def test_existing_files_are_never_replaced(tmp_path: Path) -> None:
     (tmp_path / "a.bin").write_text("mine")
     (tmp_path / "a (1).bin.part").write_text("mine too")
-    async with open_part_file(tmp_path, "a.bin", 1) as part:
+    async with opened(tmp_path, "a.bin", 1) as part:
         assert part.path.name == "a (2).bin.part"
         # Somebody takes the name while the download runs.
         (tmp_path / "a (2).bin").write_text("also mine")
@@ -91,13 +110,13 @@ def test_long_names_leave_room_for_the_ending() -> None:
 
 async def test_checksum(tmp_path: Path) -> None:
     good = Checksum("sha256", hashlib.sha256(b"data").hexdigest())
-    async with open_part_file(tmp_path, "good", 4) as part:
+    async with opened(tmp_path, "good", 4) as part:
         await asyncio.to_thread(write_at, part, b"data", 0)
         await verify_checksum(part, good)
         await asyncio.to_thread(publish, part)
 
     async def wrong() -> None:
-        async with open_part_file(tmp_path, "bad", 4) as part:
+        async with opened(tmp_path, "bad", 4) as part:
             await asyncio.to_thread(write_at, part, b"dada", 0)
             await verify_checksum(part, good)
 
@@ -115,7 +134,7 @@ def test_reading_a_checksum() -> None:
             parse_checksum(wrong)
 
 
-async def test_cancelling_while_the_file_is_created_leaves_nothing(
+async def test_cancelling_while_the_file_is_created_still_records_it(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     started, go_on = threading.Event(), threading.Event()
@@ -126,8 +145,13 @@ async def test_cancelling_while_the_file_is_created_leaves_nothing(
         go_on.wait(5)
         return real(folder, name, size)
 
+    recorded: list[PartFile] = []
+
+    async def remember(part: PartFile) -> None:
+        recorded.append(part)
+
     async def use() -> None:
-        async with open_part_file(tmp_path, "a.bin", 1):
+        async with open_part_file(tmp_path, "a.bin", 1, LinuxDisk(), remember):
             pytest.fail("the file must not be used after a cancellation")
 
     monkeypatch.setattr(storage, "create_part_file", slow)
@@ -138,7 +162,10 @@ async def test_cancelling_while_the_file_is_created_leaves_nothing(
     go_on.set()
     with pytest.raises(asyncio.CancelledError):
         await task
-    assert os.listdir(tmp_path) == []
+    assert os.listdir(tmp_path) == ["a.bin.part"]
+    assert [part.path.name for part in recorded] == ["a.bin.part"]
+    with pytest.raises(OSError, match="Bad file descriptor"):
+        os.fstat(recorded[0].descriptor)
 
 
 async def test_cancellation_waits_for_the_thread() -> None:

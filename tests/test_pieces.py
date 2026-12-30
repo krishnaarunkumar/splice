@@ -80,8 +80,10 @@ async def test_only_one_of_two_results_is_accepted() -> None:
     assert slow.superseded
     assert not pieces.claim(slow)
     pieces.release(slow)
-    pieces.finish(fast)
+    pieces.written(fast)
     pieces.release(fast)
+    assert not pieces.finished.is_set()  # not yet safe from a power cut
+    pieces.finish(fast.piece)
     assert pieces.finished.is_set()
     assert pieces.done_bytes == 10
     assert await nothing_for(pieces, "slow")

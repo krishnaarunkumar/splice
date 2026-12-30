@@ -5,7 +5,7 @@ from pathlib import Path
 
 import pytest
 from aiohttp import web
-from engine_fakes import FileServer, random_file
+from engine_fakes import FileServer, is_check, random_file
 from link_fakes import networks, serve
 
 from downloader.cli import build_parser
@@ -16,13 +16,19 @@ from downloader.engine.command import (
     run_get,
 )
 from downloader.engine.downloader import NetworkProgress, Progress
+from downloader.engine.local_linux import linux_system
 from downloader.engine.member import Member, NetworkStatus
 from downloader.engine.models import Checksum, DownloadRequest
 from downloader.netif.models import NetworkType
 
 
+@pytest.fixture
+def state(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    return tmp_path_factory.mktemp("state")
+
+
 async def test_download_is_reported_without_secrets(
-    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+    tmp_path: Path, state: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     async def trick(request: web.Request, _: int) -> None:
         if request.path == "/start":
@@ -32,7 +38,9 @@ async def test_download_is_reported_without_secrets(
     async with serve(server.handle) as base:
         request = DownloadRequest(f"{base}/start?token=hidden1", tmp_path)
         # run_get starts its own event loop, so it needs its own thread.
-        code = await asyncio.to_thread(run_get, networks(2), request)
+        code = await asyncio.to_thread(
+            run_get, networks(2), linux_system(state), request
+        )
     output = capsys.readouterr()
     assert code == 0
     assert (tmp_path / "real.bin").read_bytes() == server.data
@@ -46,18 +54,42 @@ async def test_download_is_reported_without_secrets(
 
 
 async def test_failure_is_explained(
-    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+    tmp_path: Path, state: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     async def handler(_: web.Request) -> web.Response:
         return web.Response(status=404)
 
     async with serve(handler) as base:
         request = DownloadRequest(f"{base}/f?token=hidden", tmp_path)
-        code = await asyncio.to_thread(run_get, networks(1), request)
+        code = await asyncio.to_thread(
+            run_get, networks(1), linux_system(state), request
+        )
     error = capsys.readouterr().err
     assert code == 1
     assert "splice: The server answered, but the file is not there." in error
     assert "hidden" not in error
+
+
+async def test_kept_file_is_named_after_a_failure(
+    tmp_path: Path, state: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    server = FileServer(random_file())
+
+    async def trick(request: web.Request, _: int) -> None:
+        if not is_check(request):
+            server.etag = '"v2"'
+
+    server.trick = trick
+    async with serve(server.handle) as base:
+        request = DownloadRequest(f"{base}/f.bin?token=hidden", tmp_path)
+        code = await asyncio.to_thread(
+            run_get, networks(1), linux_system(state), request
+        )
+    output = capsys.readouterr()
+    assert code == 1
+    assert f"The unfinished file is kept: {tmp_path / 'f.bin.part'}" in output.out
+    assert "changed during the download" in output.err
+    assert "hidden" not in output.out + output.err
 
 
 def test_progress_lines() -> None:

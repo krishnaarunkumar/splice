@@ -16,7 +16,7 @@ class RemoteFileChangedError(DownloadError):
     def __init__(self, difference: str) -> None:
         super().__init__(
             f"The file on the server changed during the download ({difference}). "
-            f"Nothing was saved, because parts of two files do not fit together."
+            f"Parts of two files do not fit together, so it cannot be continued."
         )
 
 
@@ -94,5 +94,7 @@ class Limits:
     no_network_seconds: float = 60.0
     poll_seconds: float = 1.0
     check_seconds: float = 15.0
+    # How often data usage is saved. A kill loses at most this much of the count.
+    usage_seconds: float = 3.0
     # How long a piece must run before another network may fetch it as well.
     duplicate_after: float = 1.0

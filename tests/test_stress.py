@@ -14,12 +14,13 @@ from pathlib import Path
 
 import pytest
 from aiohttp import web
-from engine_fakes import KB, FileServer, check_saved, downloading, is_check
+from engine_fakes import KB, FileServer, check_saved, downloading, is_check, saved_state
 from fakes import FakeNetworks
 from link_fakes import networks
 
 from downloader.engine.models import Limits
 from downloader.engine.pieces import choose_piece_size, split_file
+from downloader.engine.states import DownloadState
 from downloader.engine.storage import PartFile, write_at
 
 # Batches can run side by side: pytest tests/test_stress.py -k 'batch0'
@@ -89,6 +90,19 @@ class Troublemaker:
             source.interfaces[:] = self.random.sample(everything, count)
 
 
+async def check_cancelled(folder: Path, data: bytes) -> None:
+    saved = await saved_state(folder)
+    if saved.record.state is DownloadState.COMPLETED:
+        # Cancelled during the very last step, which is always finished.
+        assert os.listdir(folder) == ["file.bin"]
+        assert (folder / "file.bin").read_bytes() == data
+        return
+    assert saved.record.state in (DownloadState.QUEUED, DownloadState.PAUSED)
+    assert os.listdir(folder) == (["file.bin.part"] if saved.record.part else [])
+    if saved.pieces:
+        saved.check_pieces(data)
+
+
 @pytest.mark.parametrize("batch", range(BATCHES), ids=lambda batch: f"batch{batch}")
 async def test_every_piece_is_accepted_exactly_once(
     batch: int, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -144,11 +158,7 @@ async def test_every_piece_is_accepted_exactly_once(
         assert len(starts) == len(set(starts)), f"download {index}: written twice"
         if running.cancelled():
             outcomes["cancelled"] += 1
-            # Nothing unfinished may stay. A file cancelled during its very last
-            # step, the rename, is complete.
-            for path in folder.iterdir():
-                assert path.name == "file.bin"
-                assert path.read_bytes() == trouble.server.data
+            await check_cancelled(folder, trouble.server.data)
             return
         check_saved(running.result(), trouble.server)
         piece_size = choose_piece_size(size, CONNECTIONS * NETWORKS)
@@ -156,6 +166,14 @@ async def test_every_piece_is_accepted_exactly_once(
         assert sorted(writes[folder]) == expected
         assert sum(item.pieces for item in download.progress().networks) == len(
             expected
+        )
+        saved = await saved_state(folder)
+        assert saved.record.state is DownloadState.COMPLETED
+        assert saved.pieces == set(range(len(expected)))
+        assert saved.total("saved_bytes") == size
+        # Also after failures, duplicates and lost networks: every byte, once.
+        assert saved.total("bytes_used") == sum(
+            item.bytes_used for item in download.progress().networks
         )
         outcomes["finished"] += 1
 

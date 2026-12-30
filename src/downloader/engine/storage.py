@@ -5,11 +5,12 @@ import errno
 import hashlib
 import os
 import shutil
-from collections.abc import AsyncIterator, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from pathlib import Path
 
+from downloader.engine.local import Disk
 from downloader.engine.models import Checksum, DownloadError
 from downloader.engine.tasks import finish_first
 from downloader.probe.headers import NAME_BYTES, shorten
@@ -37,11 +38,15 @@ class PartFile:
     path: Path
     # The name the user should get, if it is still free at the end.
     wanted_name: str
+    # Tells this file from another one that later has the same path.
+    inode: int
 
 
 def _explain(error: OSError) -> StorageError:
     if error.errno in (errno.ENOSPC, errno.EDQUOT):
         return StorageError("The disk is full.")
+    if error.errno == errno.EFBIG:
+        return StorageError("This drive cannot hold a file this large.")
     if error.errno in (errno.EACCES, errno.EPERM, errno.EROFS):
         return StorageError("The folder cannot be written to.")
     return StorageError(f"The disk reported an error: {error.strerror}.")
@@ -76,9 +81,10 @@ def create_part_file(folder: Path, name: str, size: int | None) -> PartFile:
             try:
                 # O_EXCL fails if the file exists, so nothing is ever replaced.
                 flags = os.O_RDWR | os.O_CREAT | os.O_EXCL | os.O_CLOEXEC
-                return PartFile(os.open(path, flags, 0o666), path, wanted)
+                descriptor = os.open(path, flags, 0o666)
             except FileExistsError:
                 continue
+            return PartFile(descriptor, path, wanted, os.fstat(descriptor).st_ino)
     except OSError as error:
         raise _explain(error) from error
 
@@ -98,45 +104,53 @@ def write_at(part: PartFile, data: bytes | bytearray, offset: int) -> None:
         raise _explain(error) from error
 
 
-def cut_to(part: PartFile, size: int) -> None:
+def set_size(part: PartFile, size: int) -> None:
+    """Longer than before means empty space that takes no room on most disks."""
     try:
         os.ftruncate(part.descriptor, size)
     except OSError as error:
         raise _explain(error) from error
 
 
-def publish(part: PartFile) -> Path:
-    """Give the finished file its real name, without replacing another file."""
-    folder = part.path.parent
+def sync_part(part: PartFile, disk: Disk) -> None:
+    """Return when everything written so far is safely on the disk."""
+    try:
+        disk.sync_data(part.descriptor)
+    except OSError as error:
+        raise _explain(error) from error
+
+
+def sync_folder(folder: Path, disk: Disk) -> None:
+    try:
+        disk.sync_folder(folder)
+    except OSError as error:
+        raise _explain(error) from error
+
+
+def reserve_name(part: PartFile) -> Path:
+    """Take a free final name with an empty file of our own.
+
+    rename() would silently replace a file that is already there.
+    """
     number = 0
     try:
-        os.fsync(part.descriptor)
         while True:
-            target = folder / numbered_name(part.wanted_name, number)
+            target = part.path.parent / numbered_name(part.wanted_name, number)
             number += 1
             try:
-                # rename() would silently replace a file, so first reserve the
-                # name with an empty file of our own and then replace that one.
                 os.close(os.open(target, os.O_WRONLY | os.O_CREAT | os.O_EXCL))
             except FileExistsError:
                 continue
-            try:
-                os.rename(part.path, target)
-            except OSError:
-                target.unlink()
-                raise
             return target
     except OSError as error:
         raise _explain(error) from error
 
 
-def delete_unfinished_part(part: PartFile) -> None:
-    """The only place that gives up a partial download.
-
-    Nothing can continue one yet. Milestone 4 will keep the file for resume, and
-    should have to change only this function.
-    """
-    part.path.unlink(missing_ok=True)
+def move_to_reserved(part: PartFile, target: Path) -> None:
+    try:
+        os.rename(part.path, target)
+    except OSError as error:
+        raise _explain(error) from error
 
 
 async def _in_thread[**P, T](
@@ -149,34 +163,37 @@ async def _in_thread[**P, T](
 
 @asynccontextmanager
 async def open_part_file(
-    folder: Path, name: str, size: int | None
+    folder: Path,
+    name: str,
+    size: int | None,
+    disk: Disk,
+    remember: Callable[[PartFile], Awaitable[None]],
 ) -> AsyncIterator[PartFile]:
-    """Create the part file; after an error or a cancellation, delete it again."""
-    creating = asyncio.create_task(
-        asyncio.to_thread(create_part_file, folder, name, size)
-    )
+    """Create the part file and close it at the end. It is never deleted here.
+
+    `remember` records the file. A cancellation waits for that, because the user
+    could not find or cancel a file that no record knows.
+    """
+
+    async def create() -> PartFile:
+        part = await asyncio.to_thread(create_part_file, folder, name, size)
+        try:
+            await asyncio.to_thread(sync_folder, folder, disk)
+            await remember(part)
+        except BaseException:
+            await asyncio.to_thread(os.close, part.descriptor)
+            raise
+        return part
+
+    creating = asyncio.create_task(create())
     try:
         part = await finish_first(creating)
     except asyncio.CancelledError:
-        # The thread may have created the file after we were cancelled.
         if creating.exception() is None:
-            await _abandon(creating.result())
+            await _in_thread(os.close, creating.result().descriptor)
         raise
     try:
         yield part
-    except ChecksumMismatchError:
-        # Complete but doubtful: the user decides what to do with it.
-        await _in_thread(os.close, part.descriptor)
-        raise
-    except BaseException:
-        await _abandon(part)
-        raise
-    await _in_thread(os.close, part.descriptor)
-
-
-async def _abandon(part: PartFile) -> None:
-    try:
-        await _in_thread(delete_unfinished_part, part)
     finally:
         await _in_thread(os.close, part.descriptor)
 
@@ -211,5 +228,5 @@ async def verify_checksum(part: PartFile, expected: Checksum) -> None:
     if digest.hexdigest() != expected.digest:
         raise ChecksumMismatchError(
             f"The {expected.algorithm} checksum is wrong, so this is not the file "
-            f"you expected. It was kept for you to look at: {part.path}"
+            f"you expected."
         )

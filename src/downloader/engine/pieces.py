@@ -41,6 +41,8 @@ class PieceState(Enum):
     WAITING = auto()
     FETCHING = auto()
     WRITING = auto()
+    # In the file, but not yet safe from a power cut.
+    WRITTEN = auto()
     DONE = auto()
 
 
@@ -177,10 +179,14 @@ class PieceBoard:
                 other.stop()
         return True
 
-    def finish(self, attempt: Attempt) -> None:
-        """The claimed piece is on disk."""
-        self._records[attempt.piece].state = PieceState.DONE
-        self.done_bytes += attempt.piece.size
+    def written(self, attempt: Attempt) -> None:
+        """The claimed piece is in the file. Nobody has to fetch it again."""
+        self._records[attempt.piece].state = PieceState.WRITTEN
+
+    def finish(self, piece: Piece) -> None:
+        """The written piece is safely on disk and recorded."""
+        self._records[piece].state = PieceState.DONE
+        self.done_bytes += piece.size
         self._left -= 1
         if self._left == 0:
             self.finished.set()

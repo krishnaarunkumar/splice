@@ -14,8 +14,13 @@ from aiohttp import web
 from link_fakes import networks, serve
 
 from downloader.engine.downloader import Download, DownloadResult
+from downloader.engine.local import Disk
+from downloader.engine.local_linux import LinuxDisk
 from downloader.engine.models import Checksum, DownloadRequest, Limits
 from downloader.netif.source import Platform
+from downloader.store.database import open_database
+from downloader.store.downloads import DownloadStore
+from downloader.store.models import DownloadRecord, Usage
 
 KB = 1024
 QUICK = Limits(
@@ -27,6 +32,7 @@ QUICK = Limits(
     poll_seconds=0.02,
     check_seconds=2,
     duplicate_after=0.05,
+    usage_seconds=0.05,
 )
 
 # Gets the request and the number of the network. May answer in its own way.
@@ -105,13 +111,66 @@ async def downloading(
     path: str = "/file.bin",
     checksum: Checksum | None = None,
     chosen: tuple[str, ...] | None = None,
+    disk: Disk | None = None,
 ) -> AsyncIterator[tuple[Download, list[str]]]:
     told: list[str] = []
-    async with serve(server.handle) as base:
-        request = DownloadRequest(base + path, folder, chosen, connections, checksum)
+    async with (
+        serve(server.handle) as base,
+        open_database(_database_of(folder)) as database,
+    ):
+        store = DownloadStore(database)
+        record = await store.add(
+            DownloadRequest(base + path, folder, chosen, connections, checksum)
+        )
         yield (
-            Download(platform or networks(2), request, limits=limits, tell=told.append),
+            Download(
+                platform or networks(2),
+                record,
+                store,
+                disk or LinuxDisk(),
+                limits=limits,
+                tell=told.append,
+            ),
             told,
+        )
+
+
+def _database_of(folder: Path) -> Path:
+    # Beside the folder, so that tests can list what a download left in it.
+    return folder.parent / f"{folder.name}-state" / "splice.db"
+
+
+@dataclass(frozen=True)
+class Saved:
+    """What the database says about the newest download."""
+
+    record: DownloadRecord
+    pieces: set[int]
+    usage: list[Usage]
+
+    def total(self, name: str) -> int:
+        return sum(getattr(item, name) for item in self.usage)
+
+    def check_pieces(self, data: bytes) -> None:
+        """Every recorded piece must really be in the part file."""
+        part = self.record.part
+        assert part is not None
+        assert part.piece_size is not None
+        found = part.path.read_bytes()
+        assert len(found) == len(data) == part.version.size
+        for index in self.pieces:
+            place = slice(index * part.piece_size, (index + 1) * part.piece_size)
+            assert found[place] == data[place]
+
+
+async def saved_state(folder: Path) -> Saved:
+    async with open_database(_database_of(folder)) as database:
+        store = DownloadStore(database)
+        record = (await store.list_all())[-1]
+        return Saved(
+            record,
+            await store.completed_pieces(record.id),
+            await store.usage(record.id),
         )
 
 

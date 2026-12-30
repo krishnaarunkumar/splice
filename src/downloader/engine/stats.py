@@ -50,7 +50,7 @@ class SmoothedSpeed:
 class NetworkStats:
     # Every body byte that arrived, also from failed and unwanted pieces.
     bytes_used: int = 0
-    # The part of them that is now in the file.
+    # The part of them that is safely in the file.
     saved_bytes: int = 0
     # The part of them that the link check read.
     check_bytes: int = 0
@@ -72,9 +72,13 @@ class NetworkStats:
         self.bytes_used += count
         self.speed.add(count)
 
-    def add_piece(self, size: int, seconds: float) -> None:
+    def add_saved(self, size: int) -> None:
+        """A piece is safely on disk and recorded."""
         self.pieces += 1
         self.saved_bytes += size
+
+    def add_speed(self, size: int, seconds: float) -> None:
+        """Learn from a finished piece how fast one connection usually is."""
         speed = size / max(seconds, 0.001)
         if self.connection_speed:
             speed = self.connection_speed + _NEWEST_PIECE * (

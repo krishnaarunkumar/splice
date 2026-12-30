@@ -8,12 +8,14 @@ from pathlib import Path
 
 from downloader import __version__
 from downloader.engine.command import run_get
+from downloader.engine.local_linux import linux_system
 from downloader.engine.models import Checksum, DownloadRequest
 from downloader.engine.storage import parse_checksum
 from downloader.netif.command import run_networks
 from downloader.netif.platform_linux import linux_platform
 from downloader.netif.reachability import DEFAULT_CHECK_URL
 from downloader.probe.command import run_check
+from downloader.store.database import default_state_folder
 
 
 class Command(StrEnum):
@@ -135,7 +137,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             request = DownloadRequest(
                 args.url, args.folder, args.networks, args.connections, args.checksum
             )
-            return run_get(platform, request)
+            return run_get(platform, linux_system(default_state_folder()), request)
         case Command.NETWORKS:
             platform = linux_platform(include_virtual=args.include_virtual)
             return run_networks(platform, args.check_url, watch=args.watch)

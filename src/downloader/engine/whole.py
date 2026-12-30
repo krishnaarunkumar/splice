@@ -7,6 +7,7 @@ from collections.abc import Sequence
 import aiohttp
 
 from downloader.engine.address import NetworkRefusedError
+from downloader.engine.checkpoint import Checkpoint
 from downloader.engine.fetch import BodyReader, explained_errors, open_reply
 from downloader.engine.member import Member, NetworkStatus, backoff
 from downloader.engine.models import DownloadError, FileVersion, Limits
@@ -16,7 +17,7 @@ from downloader.engine.reply import (
     check_whole_reply,
     parse_retry_after,
 )
-from downloader.engine.storage import PartFile, cut_to, write_at
+from downloader.engine.storage import PartFile, set_size, write_at
 from downloader.engine.tasks import finish_first
 from downloader.netif.models import NetworkInterface
 from downloader.netif.session import open_session
@@ -40,6 +41,7 @@ class WholeDownload:
         checks: Sequence[NetworkCheck],
         members: dict[str, Member],
         part: PartFile,
+        checkpoint: Checkpoint,
         limits: Limits,
     ) -> None:
         self._platform = platform
@@ -47,6 +49,7 @@ class WholeDownload:
         self._checks = checks
         self._members = members
         self._part = part
+        self._checkpoint = checkpoint
         self._limits = limits
         self.done_bytes = 0
 
@@ -60,7 +63,7 @@ class WholeDownload:
             try:
                 await self._use_network(check, member)
                 # The whole file counts as one piece.
-                member.stats.add_piece(self.done_bytes, member.joined_seconds())
+                self._checkpoint.add(member.name, self.done_bytes)
                 return
             except NetworkRefusedError as error:
                 reason = str(error)
@@ -141,7 +144,7 @@ class WholeDownload:
     ) -> None:
         self.done_bytes = 0
         await finish_first(
-            asyncio.create_task(asyncio.to_thread(cut_to, self._part, 0))
+            asyncio.create_task(asyncio.to_thread(set_size, self._part, 0))
         )
         waiting = bytearray()
         async with (

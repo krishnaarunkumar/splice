@@ -1,9 +1,9 @@
 # Architecture
 
-This is the **planned** design. Today `netif`, `probe`, `engine`, the command line
-and a placeholder dashboard exist. For now, the commands use `netif`, `probe` and
-`engine` directly, without `api`. `engine` also decides which network fetches which
-piece, and writes the files; `scheduler` and `store` are still empty.
+This is the **planned** design. Today `netif`, `probe`, `engine`, `store`, the command
+line and a placeholder dashboard exist. For now, the commands use these packages
+directly, without `api`. `engine` also decides which network fetches which piece, and
+writes the files; `scheduler` is still empty.
 
 ```mermaid
 flowchart LR

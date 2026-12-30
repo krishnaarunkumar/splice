@@ -11,6 +11,7 @@ from downloader.engine.downloader import (
     NetworkProgress,
     Progress,
 )
+from downloader.engine.local import LocalSystem
 from downloader.engine.models import DownloadError, DownloadRequest
 from downloader.netif.command import flatten_errors
 from downloader.netif.source import (
@@ -19,6 +20,11 @@ from downloader.netif.source import (
     UnsupportedKernelError,
 )
 from downloader.probe.headers import clean
+from downloader.store.database import DATABASE_NAME, open_database
+from downloader.store.downloads import DownloadStore
+from downloader.store.locks import hold, pause_interrupted
+from downloader.store.migrations import StoreError
+from downloader.store.models import DownloadRecord
 
 SCREEN_SECONDS = 0.5
 # A file or a pipe keeps every line, so write fewer of them.
@@ -119,10 +125,39 @@ def _summary(result: DownloadResult, seconds: float) -> str:
     )
 
 
-async def get_file(platform: Platform, request: DownloadRequest) -> None:
+async def get_file(
+    platform: Platform, local: LocalSystem, request: DownloadRequest
+) -> None:
+    async with open_database(local.state_folder / DATABASE_NAME) as database:
+        store = DownloadStore(database)
+        await pause_interrupted(store, local.locks)
+        record = await store.add(request)
+        async with hold(local.locks, record.id) as held:
+            if not held:
+                raise StoreError("Another Splice is working on this download.")
+            await _download(platform, local, store, record)
+
+
+async def _download(
+    platform: Platform,
+    local: LocalSystem,
+    store: DownloadStore,
+    record: DownloadRecord,
+) -> None:
     printer = ProgressPrinter()
-    download = Download(platform, request, tell=printer.tell)
-    printer.tell("Checking the link on every network...")
+    download = Download(platform, record, store, local.disk, tell=printer.tell)
+    printer.tell(f"Download {record.id}: checking the link on every network...")
+    try:
+        await _show_until_done(download, printer)
+    finally:
+        if download.unfinished is not None:
+            printer.tell(
+                f"The unfinished file is kept: {clean(str(download.unfinished))}\n"
+                "This version cannot resume it yet."
+            )
+
+
+async def _show_until_done(download: Download, printer: ProgressPrinter) -> None:
     started = time.monotonic()
     async with asyncio.TaskGroup() as group:
         showing = group.create_task(printer.keep_showing(download))
@@ -135,16 +170,16 @@ async def get_file(platform: Platform, request: DownloadRequest) -> None:
     printer.tell("\n".join(format_network_totals(progress.networks)))
 
 
-def run_get(platform: Platform, request: DownloadRequest) -> int:
+def run_get(platform: Platform, local: LocalSystem, request: DownloadRequest) -> int:
     """Exit code 0 means that the complete file was saved."""
     exit_code = 0
     try:
-        asyncio.run(get_file(platform, request))
+        asyncio.run(get_file(platform, local, request))
     except* (DownloadError, SystemCommandError, UnsupportedKernelError) as errors:
         for error in flatten_errors(errors):
             print(f"splice: {error}", file=sys.stderr)
         exit_code = 1
     except* KeyboardInterrupt:
-        print("Stopped. Unfinished files are not kept.", file=sys.stderr)
+        print("Stopped.", file=sys.stderr)
         exit_code = 130
     return exit_code

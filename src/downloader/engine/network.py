@@ -8,6 +8,7 @@ from dataclasses import dataclass
 import aiohttp
 
 from downloader.engine.address import Address, AddressBook, NetworkRefusedError
+from downloader.engine.checkpoint import Checkpoint
 from downloader.engine.fetch import SupersededError, fetch_piece
 from downloader.engine.member import Member, NetworkStatus, backoff
 from downloader.engine.models import FileVersion, Limits, Piece
@@ -30,6 +31,7 @@ class PieceJob:
 
     board: PieceBoard
     part: PartFile
+    checkpoint: Checkpoint
     connections: int
     limits: Limits
 
@@ -136,8 +138,9 @@ class NetworkDownload:
     async def _store(self, attempt: Attempt, data: bytearray) -> None:
         seconds = time.monotonic() - attempt.started
         await asyncio.to_thread(write_at, self._job.part, data, attempt.piece.start)
-        self._job.board.finish(attempt)
-        self._member.stats.add_piece(attempt.piece.size, seconds)
+        self._job.board.written(attempt)
+        self._job.checkpoint.add(self._member.name, attempt.piece.size, attempt.piece)
+        self._member.stats.add_speed(attempt.piece.size, seconds)
         self._member.failures_in_a_row = 0
         self._member.note = None
 

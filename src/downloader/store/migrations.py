@@ -1,0 +1,97 @@
+"""The database layout, as numbered steps that are never edited once released."""
+
+import sqlite3
+from collections.abc import Iterator, Sequence
+from contextlib import contextmanager
+
+from downloader.engine.models import DownloadError
+
+
+class StoreError(DownloadError):
+    """The database cannot be used. The text never holds stored values."""
+
+
+# Paths are BLOBs, because a Linux file name does not have to be valid text.
+_FIRST = (
+    """
+    CREATE TABLE downloads (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        created_at TEXT NOT NULL,
+        state TEXT NOT NULL,
+        error TEXT,
+        url TEXT NOT NULL,
+        folder BLOB NOT NULL,
+        networks TEXT,
+        connections INTEGER NOT NULL,
+        checksum_algorithm TEXT,
+        checksum_digest TEXT,
+        size INTEGER,
+        etag TEXT,
+        last_modified TEXT,
+        piece_size INTEGER,
+        wanted_name BLOB,
+        part_path BLOB,
+        part_inode INTEGER,
+        final_path BLOB
+    ) STRICT
+    """,
+    """
+    CREATE TABLE pieces (
+        download_id INTEGER NOT NULL REFERENCES downloads (id) ON DELETE CASCADE,
+        piece_index INTEGER NOT NULL,
+        PRIMARY KEY (download_id, piece_index)
+    ) STRICT, WITHOUT ROWID
+    """,
+    """
+    CREATE TABLE usage (
+        download_id INTEGER NOT NULL REFERENCES downloads (id) ON DELETE CASCADE,
+        network TEXT NOT NULL,
+        day TEXT NOT NULL,
+        type TEXT NOT NULL,
+        bytes_used INTEGER NOT NULL,
+        saved_bytes INTEGER NOT NULL,
+        check_bytes INTEGER NOT NULL,
+        pieces INTEGER NOT NULL,
+        seconds REAL NOT NULL,
+        PRIMARY KEY (download_id, network, day)
+    ) STRICT, WITHOUT ROWID
+    """,
+    "CREATE INDEX usage_by_day ON usage (day, network)",
+    "CREATE TABLE settings (name TEXT PRIMARY KEY, value TEXT NOT NULL) STRICT",
+)
+
+# Migration 1 is the first item. Add new ones at the end.
+MIGRATIONS: Sequence[Sequence[str]] = (_FIRST,)
+
+
+@contextmanager
+def transaction(connection: sqlite3.Connection) -> Iterator[None]:
+    """Everything inside is saved together or not at all."""
+    # IMMEDIATE takes the write lock now, so what we read first stays true.
+    connection.execute("BEGIN IMMEDIATE")
+    try:
+        yield
+        connection.execute("COMMIT")
+    except BaseException:
+        # Some errors, such as a full disk, already ended the transaction.
+        if connection.in_transaction:
+            connection.execute("ROLLBACK")
+        raise
+
+
+def migrate(
+    connection: sqlite3.Connection, migrations: Sequence[Sequence[str]] = MIGRATIONS
+) -> None:
+    """Bring the database to the newest layout, in one transaction."""
+    with transaction(connection):
+        version: int = connection.execute("PRAGMA user_version").fetchone()[0]
+        if version > len(migrations):
+            raise StoreError(
+                "The database was made by a newer version of Splice. "
+                "Update Splice to use it."
+            )
+        for statements in migrations[version:]:
+            for statement in statements:
+                connection.execute(statement)
+        # PRAGMA takes no parameters. This is our own number, not user input.
+        connection.execute(f"PRAGMA user_version = {len(migrations)}")

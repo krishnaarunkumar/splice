@@ -17,6 +17,7 @@ from engine_fakes import (
     downloading,
     is_check,
     random_file,
+    saved_state,
 )
 from fakes import FakeNetworks
 from link_fakes import networks
@@ -29,6 +30,7 @@ from downloader.engine.models import (
     Limits,
     RemoteFileChangedError,
 )
+from downloader.engine.states import DownloadState
 from downloader.engine.storage import ChecksumMismatchError, PartFile, write_at
 from downloader.netif.source import Platform
 
@@ -48,9 +50,14 @@ async def failing(
     server: FileServer, folder: Path, match: str, limits: Limits = QUICK
 ) -> None:
     async with downloading(server, folder, limits=limits) as (download, _):
-        with pytest.raises(DownloadError, match=match):
+        with pytest.raises(DownloadError, match=match) as error:
             await download.run()
-    assert os.listdir(folder) == []
+    saved = await saved_state(folder)
+    assert saved.record.state is DownloadState.FAILED
+    assert saved.record.error == str(error.value)
+    # Kept, with only recorded pieces that are really there.
+    assert os.listdir(folder) == ["file.bin.part"]
+    saved.check_pieces(server.data)
 
 
 async def test_every_network_helps(tmp_path: Path) -> None:
@@ -154,7 +161,7 @@ async def test_all_networks_lost(tmp_path: Path) -> None:
         fake_source(platform).interfaces.clear()
         with pytest.raises(DownloadError, match="No network has worked"):
             await running
-    assert os.listdir(tmp_path) == []
+    assert os.listdir(tmp_path) == ["file.bin.part"]
 
 
 async def test_all_networks_lost_and_back(tmp_path: Path) -> None:
@@ -371,7 +378,7 @@ async def test_changed_file_stops_the_download(
     async with downloading(server, tmp_path) as (download, _):
         with pytest.raises(RemoteFileChangedError):
             await download.run()
-    assert os.listdir(tmp_path) == []
+    assert os.listdir(tmp_path) == ["file.bin.part"]
 
 
 async def test_single_200_reply_is_only_a_failed_piece(tmp_path: Path) -> None:
@@ -448,7 +455,7 @@ async def test_changed_file_is_noticed_while_renewing(tmp_path: Path) -> None:
     await failing(server, tmp_path, "changed during the download")
 
 
-async def test_cancelling_leaves_no_file(tmp_path: Path) -> None:
+async def test_cancelling_keeps_the_file(tmp_path: Path) -> None:
     server = FileServer(random_file(), pause={0: 0.01, 1: 0.01})
     async with downloading(server, tmp_path) as (download, _):
         running = asyncio.create_task(download.run())
@@ -457,7 +464,11 @@ async def test_cancelling_leaves_no_file(tmp_path: Path) -> None:
         running.cancel()
         with pytest.raises(asyncio.CancelledError):
             await running
-    assert os.listdir(tmp_path) == []
+    assert os.listdir(tmp_path) == ["file.bin.part"]
+    saved = await saved_state(tmp_path)
+    assert saved.record.state is DownloadState.PAUSED
+    assert saved.pieces
+    saved.check_pieces(server.data)
 
 
 async def test_disk_error_ends_the_download(
