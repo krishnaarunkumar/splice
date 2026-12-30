@@ -145,6 +145,10 @@ If no network is connected, Splice waits until one is. A download from a server 
 cannot send parts can only start again from zero.
 
 ## Known limits
+- **Very slow networks can waste data:** near the end, a fast network also fetches the
+  unfinished pieces of a slower one. When a very slow network joined in a test, 3.5 MB of
+  a 20 MB file were fetched twice. The file is right, but on a phone this costs mobile
+  data. Until this is fixed, leave a very slow network out with `--networks`.
 - **FAT and exFAT drives:** Splice recognises an unfinished file by its inode number.
   On these drives, common for USB sticks, the number can change when the drive is
   connected again. Splice then cannot tell whether it is the same file, although it may
@@ -152,6 +156,12 @@ cannot send parts can only start again from zero.
 - **No pause from another terminal:** press Ctrl+C where the download runs.
 - **Links of cancelled downloads** stay in the database, so that `retry` can work.
   `splice remove` deletes them.
+- **A kill while the `.part` file is being created** can leave an empty `.part` file that
+  Splice does not know. You can delete it. The download then gets a name such as
+  `file (1).iso`.
+- **Killing the built program:** `dist/splice` runs as two processes. If only one was
+  killed, `resume` says that the download is still running. `pkill -KILL -x splice` ends
+  every running Splice.
 - **Data usage after a kill:** the last few seconds may be missing from the count.
 - **Usage around midnight:** up to three seconds may be counted for the next day.
 
@@ -166,3 +176,7 @@ scripts/lab/lab.sh run uv run --offline splice networks --include-virtual \
     --check-url http://files.lab.test/generate_204
 scripts/lab/cleanup.sh      # stop a lab that was left running
 ```
+
+The lab tests also kill real downloads with `SIGKILL` at random moments, resume them and
+compare the SHA-256. They print a seed. To repeat the same choices, run
+`SPLICE_KILL_SEED=<seed> make lab-test`.

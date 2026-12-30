@@ -3,6 +3,7 @@
 import argparse
 import asyncio
 import sys
+import time
 from pathlib import Path
 
 from aiohttp import web
@@ -15,10 +16,13 @@ class PathOnlyLogger(AbstractAccessLogger):
     """aiohttp's normal access log would also print query strings."""
 
     def log(
-        self, request: web.BaseRequest, response: web.StreamResponse, time: float
+        self, request: web.BaseRequest, response: web.StreamResponse, seconds: float
     ) -> None:
         wanted = request.headers.get("Range", "-")
-        print(request.remote, request.method, request.path, wanted, response.status)
+        # The start, because a line is written only when the reply has ended.
+        started = f"started={time.monotonic() - seconds:.3f}"
+        line = (request.remote, request.method, request.path, wanted, response.status)
+        print(*line, started)
 
 
 async def send_file(request: web.Request) -> web.StreamResponse:

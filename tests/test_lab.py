@@ -11,19 +11,19 @@ from collections.abc import AsyncIterator, Awaitable, Callable
 from pathlib import Path
 
 import pytest
+from lab_tools import LINK, NAMES, Control, received_bytes
 
 from downloader.engine.downloader import Download, DownloadResult
 from downloader.engine.local_linux import LinuxDisk
 from downloader.engine.models import DownloadRequest, Limits
 from downloader.engine.storage import PartFile, write_at
-from downloader.engine.tasks import finish_first
 from downloader.netif.models import NetworkInterface, Reachability
 from downloader.netif.platform_linux import linux_platform
 from downloader.netif.reachability import check_internet
 from downloader.netif.session import open_session
 from downloader.netif.watcher import NetworkMonitor
 from downloader.probe.checker import check_link
-from downloader.probe.models import CheckLimits, LinkResult
+from downloader.probe.models import CheckLimits, LinkResult, Outcome, Retry
 from downloader.store.database import open_database
 from downloader.store.downloads import DownloadStore
 
@@ -31,52 +31,11 @@ pytestmark = pytest.mark.lab
 
 SERVER = "http://203.0.113.10"
 CHECK_URL = "http://files.lab.test/generate_204"
-NAMES = ["fast", "medium", "slow"]
-
-Control = Callable[[str, str], Awaitable[None]]
-
-
-@pytest.fixture
-def lab() -> Path:
-    if "SPLICE_LAB" not in os.environ:
-        pytest.fail("not in the lab; use: make lab-test")
-    return Path(os.environ["SPLICE_LAB"])
-
-
-@pytest.fixture
-async def control(lab: Path) -> AsyncIterator[Control]:
-    """Ask the lab to change a network, and undo it after the test."""
-    opposite = {"unplug": "plug", "strict": "loose"}
-    undo: list[tuple[str, str]] = []
-
-    def send(action: str, name: str) -> None:
-        (lab / "control").write_text(f"{action} {name}\n")
-        assert (lab / "reply").read_text() == "ok\n"
-
-    async def send_and_note(action: str, name: str) -> None:
-        await asyncio.to_thread(send, action, name)
-        if action in opposite:
-            undo.append((opposite[action], name))
-        else:
-            undo.remove((action, name))
-
-    async def change(action: str, name: str) -> None:
-        # A cancelled test must not leave a change behind that nobody undoes.
-        await finish_first(asyncio.create_task(send_and_note(action, name)))
-
-    yield change
-    for action, name in undo:
-        await asyncio.to_thread(send, action, name)
 
 
 async def interfaces() -> dict[str, NetworkInterface]:
     source = linux_platform(include_virtual=True).network_source
     return {item.name: item for item in await source.list_interfaces()}
-
-
-def received_bytes(name: str) -> int:
-    counter = Path("/sys/class/net", name, "statistics/rx_bytes")
-    return int(counter.read_text())
 
 
 def dns_queries(lab: Path, name: str) -> int:
@@ -217,9 +176,6 @@ async def test_link_check_uses_every_network(lab: Path) -> None:
     ] * len(NAMES)
 
 
-LINK = "http://files.lab.test/files/test.bin"
-
-
 Start = Callable[..., Awaitable[Download]]
 
 
@@ -249,6 +205,27 @@ async def some_bytes(download: Download) -> None:
     async with asyncio.timeout(20):
         while not download.progress().done_bytes:  # noqa: ASYNC110
             await asyncio.sleep(0.02)
+
+
+async def test_silent_network_is_asked_again(lab: Path, control: Control) -> None:
+    platform = linux_platform(include_virtual=True)
+    await control("strict", "slow")
+    failed = asyncio.Event()
+    retries: list[Retry] = []
+
+    def on_retry(retry: Retry) -> None:
+        retries.append(retry)
+        failed.set()
+
+    async with asyncio.TaskGroup() as group:
+        checking = group.create_task(check_link(platform, LINK, on_retry=on_retry))
+        await failed.wait()
+        await control("loose", "slow")
+    report = checking.result()
+    assert {check.reply.outcome for check in report.checks} == {Outcome.RANGES}
+    tries = {check.interface_name: check.tries for check in report.checks}
+    assert tries["slow"] > 1
+    assert "slow" in {retry.interface_name for retry in retries}
 
 
 async def test_download_over_three_networks(

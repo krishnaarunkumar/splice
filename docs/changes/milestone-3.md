@@ -7,6 +7,9 @@ a faster network does more work. Networks can fail, leave and join during the
 download, and temporary addresses are renewed. A server that cannot send parts is
 used normally, over one network. No package was added.
 
+Milestone 4 changed parts of this. The names below match the code of today; what they do
+now is in `milestone-4.md`.
+
 ## 2. Files
 New in `src/downloader/engine/`:
 
@@ -76,7 +79,7 @@ Everything in `engine/` is new. Methods are written as `Class.method`.
 | `PieceBoard._find_stuck` | New | A piece we would finish sooner than its network | name, speed → piece or `None` | `next_attempt` |
 | `PieceBoard._wait_for_work` | New | Short wait for the queue | none | `next_attempt` |
 | `PieceBoard.claim` | New | Accepts one result and stops the other | attempt → yes/no | `_try_piece` |
-| `PieceBoard.finish` | New | Marks a piece as written | attempt | `_store` |
+| `PieceBoard.finish` | New | Marks a piece as done, now after it is recorded | piece | `_save_now` |
 | `PieceBoard.release` | New | Ends an attempt; an undone piece goes back | attempt | `_try_piece`, `_work` |
 | `PieceBoard.avoid` | New | Prefers another network for this piece | attempt | `_note_failure` |
 | `PieceBoard.count_failure` | New | Counts, and gives up at the limit | piece | `_note_failure`, `_network_is_fine` |
@@ -89,15 +92,11 @@ Everything in `engine/` is new. Methods are written as `Class.method`.
 | `ChecksumMismatchError` | New | The complete file is not the expected one | text | `verify_checksum` |
 | `PartFile` (dataclass) | New | Open file, its path and the wanted name | - | `create_part_file` |
 | `_explain` | New | Turns a disk error into a clear text | `OSError` → `StorageError` | the storage functions |
-| `numbered_name` | New | `file (1).iso` and so on | name, number → name | `create_part_file`, `publish` |
-| `create_part_file` | New | Checks free space, creates the file | folder, name, size → `PartFile` | `open_part_file`, in a thread |
+| `numbered_name` | New | `file (1).iso` and so on | name, number → name | `create_part_file`, `reserve_name` |
+| `create_part_file` | New | Checks free space, creates the file | folder, name, size → `PartFile` | `_open_part`, in a thread |
 | `write_at` | New | `os.pwrite` until everything is written | part, data, offset | `_store`, `_write`, in a thread |
-| `cut_to` | New | Empties the file for a new start | part, size | `_receive`, in a thread |
-| `publish` | New | Gives the file its real name | part → path | `_complete`, in a thread |
-| `delete_unfinished_part` | New | **The only place that gives up a partial download**; milestone 4 changes it for resume | part | `_abandon`, in a thread |
-| `_in_thread` | New | Runs a function in a thread to its end | function, arguments → result | `open_part_file`, `_abandon`, `verify_checksum` |
-| `open_part_file` | New | Creates the file; deletes it after an error | folder, name, size → `PartFile` | `_in_pieces`, `_in_one_go` |
-| `_abandon` | New | Deletes and closes | part | `open_part_file` |
+| `_in_thread` | New | Runs a function in a thread to its end | function, arguments → result | `open_part_file`, `verify_checksum` |
+| `open_part_file` | New | Opens the file and closes it at the end; deleted it after an error until milestone 4 | function, disk, function that records → `PartFile` | `_open_part`, `_reopen` |
 | `parse_checksum` | New | Reads `sha256:<hex>` | text → `Checksum` | `cli._checksum` |
 | `verify_checksum` | New | Reads the file in steps and compares | part, checksum | `_complete` |
 
@@ -112,7 +111,7 @@ Everything in `engine/` is new. Methods are written as `Class.method`.
 | `NetworkStats.extra_bytes` (property) | New | Received, but not in the file | none → bytes | `Download.progress` |
 | `NetworkStats.add_check` | New | Counts what the link check read | count | `_may_join` |
 | `NetworkStats.add_bytes` | New | Counts bytes as data used | count | `fetch_piece`, `BodyReader.read`, `add_check` |
-| `NetworkStats.add_piece` | New | Counts a piece, updates the speed of one connection | size, seconds | `_store`, `WholeDownload.run` |
+| `NetworkStats.add_saved`, `NetworkStats.add_speed` | New | Count a piece; update the speed of one connection. One function until milestone 4 | size; size, seconds | `_save_now`; `_store` |
 | `NetworkStatus` (enum) | New | The states shown to the user | - | `Member` |
 | `Member` (dataclass) | New | One network during the whole download | - | `_run`, `_apply` |
 | `Member.join`, `Member.leave` | New | Start and stop the clock of a network | none | `NetworkDownload.run`, `WholeDownload.run`; `leave` also by `_apply` |
@@ -196,10 +195,10 @@ Everything in `engine/` is new. Methods are written as `Class.method`.
 | --- | --- | --- | --- | --- |
 | `LinkRefusedError` | New | The link check found no file | report | `_run` |
 | `DownloadResult`, `NetworkProgress`, `Progress` (dataclasses) | New | What is shown to the user | - | `Download` |
-| `ChosenNetworks` | New | Hides networks the user did not choose | source, names | `_only` |
+| `ChosenNetworks` | New | Hides networks the user did not choose | source, names | `only_networks` |
 | `ChosenNetworks.list_interfaces` | New | The filtered list | none → interfaces | `check_link`, `_watch`, `_find`, `_report_missing` |
-| `_only` | New | A platform with only some networks | platform, names → platform | `_run`, `_in_pieces` |
-| `_has_ranges` | New | Can it send parts of a known size? | check → yes/no | `_run` |
+| `only_networks` | New | A platform with only some networks | platform, names → platform | `_run`, `_in_pieces` |
+| `has_ranges` | New | Can it send parts of a known size? | check → yes/no | `_run` |
 | `Download` | New | One download | platform, request, limits, function for messages | `get_file` |
 | `Download.progress` | New | A picture of this moment | none → `Progress` | `get_file`, `keep_showing` |
 | `Download.run` | New | Gives the result or one clear error | none → `DownloadResult` | `get_file` |
@@ -256,10 +255,10 @@ Everything in `engine/` is new. Methods are written as `Class.method`.
    each new network and cancels the task of each lost one.
 5. `_serve` calls `_may_join`, then `NetworkDownload.run` starts the workers. Each one
    repeats: `next_attempt`, `fetch_piece`, `claim`, `_store` (with `write_at` in a
-   thread), `finish`, `release`.
+   thread), `release`. Since milestone 4, `finish` is called after the piece is recorded.
 6. After a failure `_note_failure` decides if it counts for the piece, `release` puts
    the piece back, and `_recover` renews the address or waits.
-7. After the last piece, `_complete` calls `verify_checksum` and `publish`.
+7. After the last piece, `_complete` calls `verify_checksum` and `_publish`.
 
 ## 5. Decisions
 - **No lock for pieces.** `claim` has no `await`, so the event loop cannot switch to
@@ -284,9 +283,8 @@ Everything in `engine/` is new. Methods are written as `Class.method`.
   is known before the download.
 - **Existing files are never replaced.** The new file gets a number. The final name is
   first reserved with an empty file, because `rename` would replace silently.
-- **The `.part` file is deleted** after a failure or Ctrl+C. After a wrong checksum it
-  is kept and its path is shown. If Ctrl+C comes during the very last step, the
-  rename, the complete file stays.
+- **The `.part` file was deleted** after a failure or Ctrl+C. Since milestone 4 it is always
+  kept, and only `cancel` and `--restart` delete it.
 - **Data used** counts body bytes, also of failed and duplicate pieces. HTTP headers,
   encryption and lookups are not included, so a phone bill can show a little more.
 - **The final totals** show the bytes that are in the file, so the shares add up to

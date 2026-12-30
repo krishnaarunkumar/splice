@@ -28,5 +28,5 @@ flowchart LR
 | `probe` | Check what a server and a network support before downloading |
 | `engine` | Run downloads, hand out pieces and own all of their state |
 | `scheduler` | Data limits and deadline mode (milestone 7) |
-| `store` | Keep download records on disk |
+| `store` | Keep downloads, finished pieces and data usage in SQLite, in one thread |
 | `api` | Serve the dashboard and its API on 127.0.0.1 |

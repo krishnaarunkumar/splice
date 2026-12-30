@@ -72,21 +72,21 @@ Changed:
 | `Trace` (dataclass) | New | Current address and redirect count | - | `check_network` |
 | `_status_reply` | New | Outcome and message for an error status | status → outcome, text | `_follow` |
 | `_read_file_reply` | New | Reads a 200 or 206 reply | response, two addresses → `Reply` | `_follow` |
-| `_follow` | New | Sends requests and follows redirects | session, trace → `Reply` | `request_link` |
-| `_bad_redirect` | New | Reply for an unusable redirect | status, address → `Reply` | `_follow`, `request_link` |
-| `failure` | New | Reply when no final answer came | trace, outcome, text → `Reply` | `request_link`, `check_network` |
-| `request_link` | New | Runs `_follow` and explains errors | session, trace → `Reply` | `check_network` |
+| `_follow` | New | Sends requests and follows redirects | session, trace → `Reply` | `_request` |
+| `_bad_redirect` | New | Reply for an unusable redirect | status, address → `Reply` | `_follow`, `_request` |
+| `failure` | New | Reply when no final answer came | trace, outcome, text → `Reply` | `_request`, `_ask_once`, `check_network` |
+| `request_link` | New | Asks once; `_request` explains errors since milestone 4 | session, trace → `Reply` | `_ask_once` |
 
 ### `verdict.py`, `checker.py`, `command.py`
 | Name | New/changed | What it does | Input → output | Called by |
 | --- | --- | --- | --- | --- |
 | `judge` | New | Picks the overall result | address, checks → `LinkReport` | `check_link` |
-| `_single_reason` | New | Why ranges work on fewer than two | checks, count → `SingleReason` | `judge` |
-| `_single` | New | Builds a `single_network` report | address, checks, reason → `LinkReport` | `judge` |
-| `_no_file` | New | Result when no network gets the file | address, checks → `LinkReport` | `judge` |
+| `_single_reason` | New | Why ranges work on fewer than two | checks, count → `SingleReason` | `_judge` |
+| `_single` | New | Builds a `single_network` report | address, checks, reason → `LinkReport` | `_judge` |
+| `_no_file` | New | Result when no network gets the file | address, checks → `LinkReport` | `_judge` |
 | `invalid_url` | New | Report for a bad address | none → `LinkReport` | `check_link` |
-| `check_network` | New | Checks one network within its time limit | platform, interface, address, seconds → `NetworkCheck` | `check_link`, `Supervisor._serve` (milestone 3) |
-| `check_link` | New | Checks all networks | platform, address → `LinkReport` | `run_check` |
+| `check_network` | New | Checks one network within its time limit; up to three tries since milestone 4 | platform, interface, address, limits → `NetworkCheck` | `check_link`, `Supervisor._serve` (milestone 3) |
+| `check_link` | New | Checks all networks | platform, address → `LinkReport` | `run_check`, `Download._run`, `replace_link` (milestone 4) |
 | `_network_lines` | New | Text for one network | check, address → lines | `format_report` |
 | `format_report` | New | The whole report as text | `LinkReport` → text | `run_check` |
 | `run_check` | New | Runs the check and prints it | platform, address → exit code | `cli.main` |
@@ -106,7 +106,8 @@ Changed:
 2. `check_link` calls `is_web_address`. A bad address gives `invalid_url`.
 3. It calls `check_support` and `list_interfaces`, then starts one
    `check_network` task per network.
-4. Each task calls `servers_for`, `open_session` and `request_link`. `_follow`
+4. Each task calls `_ask_once`, which uses `servers_for`, `open_session` and
+   `request_link`, and calls it again if there was no answer (milestone 4). `_follow`
    sends the request and follows redirects; `_read_file_reply` or `_status_reply`
    explains the answer.
 5. `judge` compares the replies, using `_single` or `_no_file` when needed.
@@ -118,7 +119,7 @@ Changed:
   and nothing of any other reply. `close()` then drops the connection.
 - **Redirects are followed by our code**, so that their bodies are not read and
   the last address is known. The limit is 10.
-- **One time limit per network** (15 seconds), covering DNS and redirects. A
+- **One time limit per network** (15 seconds), covering DNS, redirects and retries. A
   network problem becomes that network's result, so no other check is cancelled.
 - **Any difference in size or strong ETag means one network**, even if most
   networks agree. Mixing two files would corrupt the download.
