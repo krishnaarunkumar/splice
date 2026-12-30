@@ -9,6 +9,7 @@ from pathlib import Path
 from downloader import __version__
 from downloader.engine.command import run_get
 from downloader.engine.local_linux import linux_system
+from downloader.engine.manage import run_cancel, run_continue, run_list
 from downloader.engine.models import Checksum, DownloadRequest
 from downloader.engine.storage import parse_checksum
 from downloader.netif.command import run_networks
@@ -19,9 +20,13 @@ from downloader.store.database import default_state_folder
 
 
 class Command(StrEnum):
+    CANCEL = "cancel"
     CHECK = "check"
     GET = "get"
+    LIST = "list"
     NETWORKS = "networks"
+    RESUME = "resume"
+    RETRY = "retry"
     SERVE = "serve"
     VERSION = "version"
 
@@ -87,6 +92,53 @@ def _add_get(subparsers: argparse._SubParsersAction[argparse.ArgumentParser]) ->
     )
 
 
+def _add_yes(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument(
+        "--yes",
+        action="store_true",
+        help="do not ask before deleting the unfinished file (for scripts)",
+    )
+
+
+def _add_continue(
+    subparsers: argparse._SubParsersAction[argparse.ArgumentParser],
+    command: Command,
+    text: str,
+) -> None:
+    parser = subparsers.add_parser(command, help=text)
+    parser.add_argument("id", type=int, help="the number from `splice list`")
+    choice = parser.add_mutually_exclusive_group()
+    choice.add_argument(
+        "--same-file",
+        action="store_true",
+        help="the unfinished file is the right one, although its inode changed",
+    )
+    choice.add_argument(
+        "--restart",
+        action="store_true",
+        help="delete the unfinished file and start from zero",
+    )
+    _add_yes(parser)
+    parser.add_argument(
+        "--include-virtual",
+        action="store_true",
+        help="also use virtual interfaces, such as those in the test lab",
+    )
+
+
+def _add_manage(
+    subparsers: argparse._SubParsersAction[argparse.ArgumentParser],
+) -> None:
+    subparsers.add_parser(Command.LIST, help="show every download and its state")
+    _add_continue(subparsers, Command.RESUME, "continue a paused download")
+    _add_continue(subparsers, Command.RETRY, "try a failed or cancelled one again")
+    cancel = subparsers.add_parser(
+        Command.CANCEL, help="give up a download and delete its unfinished file"
+    )
+    cancel.add_argument("id", type=int, help="the number from `splice list`")
+    _add_yes(cancel)
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="splice",
@@ -121,6 +173,7 @@ def build_parser() -> argparse.ArgumentParser:
         help="also use virtual interfaces, such as those in the test lab",
     )
     _add_get(subparsers)
+    _add_manage(subparsers)
     subparsers.add_parser(Command.SERVE, help="start the dashboard (not built yet)")
     subparsers.add_parser(Command.VERSION, help="print the version")
     return parser
@@ -128,6 +181,7 @@ def build_parser() -> argparse.ArgumentParser:
 
 def main(argv: Sequence[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
+    local = linux_system(default_state_folder())
     match Command(args.command):
         case Command.CHECK:
             platform = linux_platform(include_virtual=args.include_virtual)
@@ -137,7 +191,21 @@ def main(argv: Sequence[str] | None = None) -> int:
             request = DownloadRequest(
                 args.url, args.folder, args.networks, args.connections, args.checksum
             )
-            return run_get(platform, linux_system(default_state_folder()), request)
+            return run_get(platform, local, request)
+        case Command.LIST:
+            return run_list(local)
+        case Command.RESUME | Command.RETRY:
+            return run_continue(
+                linux_platform(include_virtual=args.include_virtual),
+                local,
+                args.id,
+                retry=args.command == Command.RETRY,
+                same_file=args.same_file,
+                restart=args.restart,
+                yes=args.yes,
+            )
+        case Command.CANCEL:
+            return run_cancel(local, args.id, yes=args.yes)
         case Command.NETWORKS:
             platform = linux_platform(include_virtual=args.include_virtual)
             return run_networks(platform, args.check_url, watch=args.watch)

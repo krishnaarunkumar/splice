@@ -5,6 +5,7 @@ import hashlib
 import os
 import random
 import re
+import signal
 import sys
 from collections.abc import AsyncIterator, Awaitable, Callable
 from pathlib import Path
@@ -13,7 +14,7 @@ import pytest
 
 from downloader.engine.downloader import Download, DownloadResult
 from downloader.engine.local_linux import LinuxDisk
-from downloader.engine.models import DownloadError, DownloadRequest, Limits
+from downloader.engine.models import DownloadRequest, Limits
 from downloader.engine.storage import PartFile, write_at
 from downloader.netif.models import NetworkInterface, Reachability
 from downloader.netif.platform_linux import linux_platform
@@ -283,17 +284,19 @@ async def test_download_uses_a_new_network(
     assert pieces["fast"] > 0
 
 
-async def test_download_stops_without_any_network(
+async def test_download_waits_without_any_network(
     lab: Path, tmp_path: Path, control: Control, new_download: Start
 ) -> None:
-    download = await new_download(tmp_path, Limits(no_network_seconds=1))
-    running = asyncio.create_task(download.run())
-    await some_bytes(download)
-    for name in NAMES:
-        await control("unplug", name)
-    with pytest.raises(DownloadError, match="No network has worked"):
-        await running
-    assert os.listdir(tmp_path) == ["test.bin.part"]
+    download = await new_download(tmp_path, Limits(no_network_seconds=3))
+    async with asyncio.TaskGroup() as group:
+        running = group.create_task(download.run())
+        await some_bytes(download)
+        for name in NAMES:
+            await control("unplug", name)
+        await asyncio.sleep(5)
+        assert not running.done()
+        await control("plug", "fast")
+    assert same_as_original(lab, running.result())
 
 
 async def test_download_while_networks_come_and_go(
@@ -349,3 +352,43 @@ async def test_get_command(
     assert b"slow" not in output
     original = (lab / "files" / "test.bin").read_bytes()
     assert (tmp_path / "test.bin").read_bytes() == original
+
+
+async def test_pause_kill_and_resume_real_processes(
+    lab: Path, tmp_path: Path, tmp_path_factory: pytest.TempPathFactory
+) -> None:
+    state = tmp_path_factory.mktemp("state")
+
+    async def start(*arguments: str) -> asyncio.subprocess.Process:
+        return await asyncio.create_subprocess_exec(
+            sys.executable, "-m", "downloader", *arguments, "--include-virtual",
+            env={**os.environ, "XDG_STATE_HOME": str(state)},
+            stdout=asyncio.subprocess.PIPE,
+        )  # fmt: skip
+
+    async def stop_after(
+        process: asyncio.subprocess.Process, how: int, more: int
+    ) -> str:
+        """Wait for more saved pieces, stop the program and give the state."""
+        async with open_database(state / "splice" / "splice.db") as database:
+            store = DownloadStore(database)
+            before = len(await store.completed_pieces(1))
+            async with asyncio.timeout(20):
+                while len(await store.completed_pieces(1)) < before + more:  # noqa: ASYNC110
+                    await asyncio.sleep(0.05)
+            process.send_signal(how)
+            await process.communicate()
+            return (await store.get(1)).state
+
+    get = await start("get", LINK, "--networks", "medium", "--folder", str(tmp_path))
+    assert await stop_after(get, signal.SIGTERM, 2) == "paused"
+    assert get.returncode == 128 + signal.SIGTERM
+    resume = await start("resume", "1")
+    assert await stop_after(resume, signal.SIGKILL, 2) == "downloading"
+    resume = await start("resume", "1")
+    output, _ = await resume.communicate()
+    assert resume.returncode == 0
+    assert b"bytes were already there" in output
+    original = (lab / "files" / "test.bin").read_bytes()
+    assert (tmp_path / "test.bin").read_bytes() == original
+    assert os.listdir(tmp_path) == ["test.bin"]

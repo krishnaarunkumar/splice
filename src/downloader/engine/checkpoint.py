@@ -68,7 +68,8 @@ class Checkpoint:
         self._on_saved = on_saved
         self._written: list[_Written] = []
         self._new_piece = asyncio.Event()
-        self._counted: dict[str, _Counted] = {}
+        # Earlier runs are already recorded, so only what comes now is new.
+        self._counted = {name: _total(member) for name, member in members.items()}
         self._sync_failed = False
         self._store_failed = False
 

@@ -2,7 +2,7 @@
 
 import asyncio
 import time
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Collection, Sequence
 from dataclasses import dataclass, field
 from enum import Enum, auto
 
@@ -92,18 +92,23 @@ class PieceBoard:
         pieces: Sequence[Piece],
         limits: Limits,
         working_networks: Callable[[], set[str]],
+        completed: Collection[int] = (),
     ) -> None:
         self._limits = limits
         self._working_networks = working_networks
         self._records = {piece: _Record() for piece in pieces}
         self._active: list[Attempt] = []
         self._queue: asyncio.Queue[Piece] = asyncio.Queue()
-        for piece in pieces:
-            self._queue.put_nowait(piece)
         self.total_bytes = sum(piece.size for piece in pieces)
         self.done_bytes = 0
         self._left = len(pieces)
         self.finished = asyncio.Event()
+        for piece in pieces:
+            if piece.index in completed:
+                # An earlier run already recorded it.
+                self.finish(piece)
+            else:
+                self._queue.put_nowait(piece)
 
     async def next_attempt(self, network: str, connection_speed: float) -> Attempt:
         """Wait for a piece that this network should fetch."""

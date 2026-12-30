@@ -17,11 +17,22 @@ from downloader.engine.models import (
 )
 from downloader.engine.network import PieceJob
 from downloader.engine.pieces import PieceBoard, choose_piece_size, split_file
+from downloader.engine.resume import (
+    Existing,
+    ResumeOptions,
+    ResumeRefusedError,
+    choose_matching,
+    was_moved,
+)
 from downloader.engine.states import DownloadState, can_change
 from downloader.engine.storage import (
+    PartCheck,
     PartFile,
+    create_part_file,
+    delete_part,
     move_to_reserved,
     open_part_file,
+    remove_placeholder,
     reserve_name,
     set_size,
     sync_folder,
@@ -39,6 +50,7 @@ from downloader.netif.source import (
     UnsupportedKernelError,
 )
 from downloader.probe.checker import check_link
+from downloader.probe.headers import clean
 from downloader.probe.models import (
     LinkReport,
     LinkResult,
@@ -64,7 +76,10 @@ class LinkRefusedError(DownloadError):
 class DownloadResult:
     path: Path
     size: int
+    # Including earlier runs of the same download.
     bytes_used: int
+    # The part of the file that an earlier run had already saved.
+    earlier_bytes: int = 0
 
 
 @dataclass(frozen=True, slots=True)
@@ -127,11 +142,18 @@ class Download:
         store: DownloadStore,
         disk: Disk,
         *,
+        options: ResumeOptions | None = None,
         limits: Limits | None = None,
         tell: Callable[[str], None] = lambda _: None,
     ) -> None:
         self._platform = platform
         self._id = record.id
+        self._record = record
+        self._options = options or ResumeOptions()
+        # Set if an earlier run left something that may be continued.
+        self._existing: Existing | None = None
+        self._waiting = False
+        self._task: asyncio.Task[object] | None = None
         self._request = record.request
         self._store = store
         self._disk = disk
@@ -166,14 +188,24 @@ class Download:
 
     async def run(self) -> DownloadResult:
         """Whatever happens, the record says at the end how it went."""
+        self._task = asyncio.current_task()
         try:
             return await self._run_with_one_reason()
         except asyncio.CancelledError:
             await self._stopped(DownloadState.PAUSED)
             raise
+        except ResumeRefusedError as error:
+            # Nothing is lost. The user has to choose, so this is no failure.
+            await self._stopped(DownloadState.PAUSED, str(error))
+            raise
         except Exception as error:
             await self._stopped(DownloadState.FAILED, _failure_text(error))
             raise
+
+    def pause(self) -> None:
+        """Stop run(), which then raises CancelledError. Finished pieces are saved."""
+        if self._task is not None:
+            self._task.cancel()
 
     async def _stopped(self, state: DownloadState, error: str | None = None) -> None:
         async def change() -> None:
@@ -200,28 +232,118 @@ class Download:
 
     async def _run(self) -> DownloadResult:
         await self._store.change_state(self._id, DownloadState.CHECKING)
+        await self._restore()
+        if path := await self._finish_without_network():
+            return self._result(path)
         request = self._request
         if request.networks is not None:
             self._platform = _only(self._platform, request.networks)
             await self._report_missing(request.networks)
+        await self._wait_for_network()
         report = await check_link(self._platform, request.url)
         if report.result not in _DOWNLOADABLE or report.url is None:
             raise LinkRefusedError(report)
+        checks = [check for check in report.checks if _has_ranges(check)]
+        if self._existing is not None:
+            checks = self._still_the_same(self._existing, checks)
         await self._store.change_state(self._id, DownloadState.DOWNLOADING)
         if report.warning:
             self._tell(f"Warning: {report.warning}")
         for check in report.checks:
-            self._members[check.interface_name] = Member(
-                check.interface_name, check.network_type
+            self._members.setdefault(
+                check.interface_name, Member(check.interface_name, check.network_type)
             )
 
-        checks = [check for check in report.checks if _has_ranges(check)]
         if checks:
             path = await self._in_pieces(report, report.url, checks)
         else:
             path = await self._in_one_go(report, report.url)
+        return self._result(path)
+
+    def _result(self, path: Path) -> DownloadResult:
         used = sum(member.stats.bytes_used for member in self._members.values())
-        return DownloadResult(path, self._count_done(), used)
+        earlier = self._existing.done_bytes if self._existing else 0
+        return DownloadResult(path, self._count_done(), used, earlier)
+
+    async def _restore(self) -> None:
+        """Load what earlier runs did, and check the part file before anything else."""
+        for usage in await self._store.usage(self._id):
+            if self._options.restart:
+                # Their pieces will not be in the new file.
+                usage = replace(usage, saved_bytes=0, pieces=0)
+            member = self._members.setdefault(
+                usage.network, Member(usage.network, usage.type)
+            )
+            member.status = NetworkStatus.DISCONNECTED
+            member.restore(usage)
+        part = self._record.part
+        if part is None or self._options.restart:
+            return
+        pieces = await self._store.completed_pieces(self._id)
+        existing = self._existing = Existing(self._id, part, frozenset(pieces))
+        self._total = part.version.size
+        done = existing.done_bytes
+        self._count_done = lambda: done
+
+    async def _finish_without_network(self) -> Path | None:
+        """If every byte is there, only the last steps are left."""
+        existing, final_path = self._existing, self._record.final_path
+        if existing is None:
+            return None
+        moved = final_path is not None and await asyncio.to_thread(
+            was_moved, existing.part, final_path
+        )
+        if final_path is not None and moved:
+            await self._store.change_state(self._id, DownloadState.DOWNLOADING)
+            self._count_done = lambda: existing.part.version.size or 0
+            await asyncio.to_thread(sync_folder, final_path.parent, self._disk)
+            await self._store.complete(self._id)
+            return final_path
+        async with self._reopen(existing, record_inode=False) as part:
+            # --same-file promises that the server is asked too.
+            if not existing.is_whole or self._options.same_file:
+                return None
+            await self._store.change_state(self._id, DownloadState.DOWNLOADING)
+            return await self._complete(part)
+
+    def _still_the_same(
+        self, existing: Existing, checks: list[NetworkCheck]
+    ) -> list[NetworkCheck]:
+        checksum = self._request.checksum
+        same_file = self._options.same_file
+        same, warning = choose_matching(existing, checks, checksum, same_file=same_file)
+        if warning:
+            self._tell(f"Warning: {warning}")
+        if same_file and checksum is None:
+            self._tell(
+                "Warning: no checksum was given, so Splice cannot verify that the "
+                "final file is right."
+            )
+        self._tell(
+            f"Continuing: {existing.done_bytes:,} of {existing.part.version.size:,} "
+            "bytes are already there."
+        )
+        return same
+
+    async def _wait_for_network(self) -> None:
+        source = self._platform.network_source
+        while not await source.list_interfaces():
+            await self._set_waiting(True)
+            await asyncio.sleep(self._limits.poll_seconds)
+        if self._waiting:
+            self._waiting = False
+            await self._store.change_state(self._id, DownloadState.CHECKING)
+
+    async def _set_waiting(self, waiting: bool) -> None:
+        if waiting == self._waiting:
+            return
+        self._waiting = waiting
+        if waiting:
+            self._tell("No network is connected. Waiting for one; Ctrl+C pauses.")
+            await self._store.change_state(self._id, DownloadState.WAITING_FOR_NETWORK)
+        else:
+            self._tell("A network is back.")
+            await self._store.change_state(self._id, DownloadState.DOWNLOADING)
 
     async def _report_missing(self, names: tuple[str, ...]) -> None:
         found = {
@@ -229,7 +351,8 @@ class Download:
             for interface in await self._platform.network_source.list_interfaces()
         }
         missing = ", ".join(name for name in names if name not in found)
-        if missing and not found:
+        # An earlier run used these names, so then they are right and can come back.
+        if missing and not found and self._existing is None:
             raise DownloadError(
                 f"Not connected: {missing}. Run `splice networks` to see the names."
             )
@@ -241,8 +364,11 @@ class Download:
     ) -> Path:
         first = checks[0].reply.file
         assert first is not None
-        assert first.size is not None
-        size = self._total = first.size
+        existing = self._existing
+        # Compare every later reply with the version that the file was started with.
+        version = existing.part.version if existing else FileVersion.of(first)
+        assert version.size is not None
+        size = self._total = version.size
         platform = self._platform
         if report.reason is SingleReason.FILE_DIFFERS:
             name = checks[0].interface_name
@@ -256,11 +382,22 @@ class Download:
             self._tell(report.explanation)
 
         connections = self._request.connections
-        piece_size = choose_piece_size(size, connections * len(checks))
-        board = PieceBoard(split_file(size, piece_size), self._limits, self._working)
+        piece_size = existing.part.piece_size if existing else None
+        # The recorded piece numbers only fit the old piece size.
+        piece_size = piece_size or choose_piece_size(size, connections * len(checks))
+        board = PieceBoard(
+            split_file(size, piece_size),
+            self._limits,
+            self._working,
+            existing.pieces if existing else (),
+        )
         self._count_done = lambda: board.done_bytes
-        version = FileVersion.of(first)
-        async with self._open_part(first.name, version, piece_size) as part:
+        await self._delete_old_part()
+        async with (
+            self._reopen(existing, record_inode=True)
+            if existing
+            else self._open_part(first.name, version, piece_size)
+        ) as part:
             await finish_first(
                 asyncio.create_task(asyncio.to_thread(set_size, part, size))
             )
@@ -273,7 +410,10 @@ class Download:
                     PieceJob(board, part, checkpoint, connections, self._limits),
                     self._members,
                     {check.interface_name: check.reply for check in report.checks},
+                    self._set_waiting,
                 ).run()
+            # The last piece can be saved just after the last network was lost.
+            await self._set_waiting(False)
             return await self._complete(part)
 
     def _open_part(
@@ -289,8 +429,43 @@ class Download:
             )
 
         return open_part_file(
-            self._request.folder, name, version.size, self._disk, remember
+            lambda: create_part_file(self._request.folder, name, version.size),
+            self._disk,
+            remember,
         )
+
+    def _reopen(
+        self, existing: Existing, *, record_inode: bool
+    ) -> AbstractAsyncContextManager[PartFile]:
+        async def remember(part: PartFile) -> None:
+            self.unfinished = part.path
+            # Only after the server was checked as well. Otherwise a refused
+            # --same-file would still count as a confirmation next time.
+            if record_inode and part.inode != existing.part.inode:
+                await self._store.set_part_inode(self._id, part.inode)
+
+        return open_part_file(
+            lambda: existing.open(same_file=self._options.same_file),
+            self._disk,
+            remember,
+        )
+
+    async def _delete_old_part(self) -> None:
+        """Only after --restart, and only now that the link works again.
+
+        A kill after this leaves a record without a file, which resume explains.
+        """
+        old = self._record.part
+        if old is None or not self._options.restart:
+            return
+        if self._record.final_path is not None:
+            await asyncio.to_thread(remove_placeholder, self._record.final_path)
+        agreed = self._options.delete_replaced
+        found = await asyncio.to_thread(
+            delete_part, old.path, old.inode, even_if_replaced=agreed
+        )
+        if found is PartCheck.REPLACED and not agreed:
+            self._tell(f"Kept, because it may be another file: {clean(str(old.path))}")
 
     def _checkpoint(
         self, part: PartFile, on_saved: Callable[[Piece], None] = lambda _: None
@@ -333,6 +508,7 @@ class Download:
                 "check that it is complete."
             )
         version = FileVersion.of(first)
+        await self._delete_old_part()
         async with self._open_part(first.name, version, None) as part:
             checkpoint = self._checkpoint(part)
             whole = WholeDownload(
@@ -360,6 +536,8 @@ class Download:
     async def _publish(self, part: PartFile) -> Path:
         """Each step is safe on disk before the next one relies on it."""
         await asyncio.to_thread(sync_part, part, self._disk)
+        if self._existing and self._record.final_path is not None:
+            await asyncio.to_thread(remove_placeholder, self._record.final_path)
         target = await asyncio.to_thread(reserve_name, part)
         try:
             # Recorded first: after a power cut, this says where the file went.
@@ -368,6 +546,8 @@ class Download:
         except DownloadError:
             # Only our own empty file. The download is still in the part file.
             await asyncio.to_thread(target.unlink, missing_ok=True)
+            with suppress(StoreError):
+                await self._store.set_final_path(self._id, None)
             raise
         self.unfinished = None
         await asyncio.to_thread(sync_folder, target.parent, self._disk)

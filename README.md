@@ -3,8 +3,8 @@
 A multi-network download manager for Linux (final-year MCA project).
 
 **Status:** Splice can find your networks, check a link and download a file over all
-of them at once, from the command line. It keeps a stopped download, but cannot resume
-it yet, and the dashboard is not built.
+of them at once, from the command line. It can pause and resume a download, also after a
+kill or a restart. The dashboard is not built.
 
 ## Problem
 A computer often has more than one way to reach the internet: Wi-Fi, a cable and
@@ -92,11 +92,37 @@ Splice records its downloads, finished pieces and data usage in
 `~/.local/state/splice/splice.db`. Only you can read this file, because links can hold
 tokens. When a download is complete, the query string of its link is removed.
 
+## Pausing and resuming
+Ctrl+C pauses a download. After a kill, a crash or a restart it is paused too.
+
+```sh
+uv run splice list                 # every download, with its ID and state
+uv run splice resume 3             # continue a paused download
+uv run splice retry 3              # try a failed or cancelled one again
+uv run splice resume 3 --restart   # start from zero; asks before deleting
+uv run splice cancel 3             # give up; asks before deleting
+```
+
+Before it continues, Splice checks that the `.part` file is the same file with the
+right size, and that the file on the server has the same size and ETag, or else the
+same Last-Modified date. If only the size can be compared, it continues only when you
+gave a checksum. If anything is different, it says what, deletes nothing and offers
+`--restart`.
+
+`--same-file` skips only the check of the inode number; see the known limits. Only
+`cancel` and `--restart` delete a `.part` file. `--yes` answers the question for
+scripts, but a file that may be another one is then kept.
+
+If no network is connected, Splice waits until one is. A download from a server that
+cannot send parts can only start again from zero.
+
 ## Known limits
 - **FAT and exFAT drives:** Splice recognises an unfinished file by its inode number.
   On these drives, common for USB sticks, the number can change when the drive is
   connected again. Splice then cannot tell whether it is the same file, although it may
-  still be good.
+  still be good. If you are sure, use `splice resume ID --same-file`.
+- **No pause from another terminal:** press Ctrl+C where the download runs.
+- **Links of cancelled downloads** stay in the database, so that `retry` can work.
 - **Data usage after a kill:** the last few seconds may be missing from the count.
 - **Usage around midnight:** up to three seconds may be counted for the next day.
 

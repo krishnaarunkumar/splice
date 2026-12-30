@@ -2,7 +2,7 @@
 
 import asyncio
 import time
-from collections.abc import Mapping, Sequence
+from collections.abc import Awaitable, Callable, Mapping, Sequence
 
 from downloader.engine.address import AddressBook
 from downloader.engine.member import Member, NetworkStatus
@@ -25,6 +25,7 @@ class Supervisor:
         job: PieceJob,
         members: dict[str, Member],
         first_replies: Mapping[str, Reply],
+        set_waiting: Callable[[bool], Awaitable[None]],
     ) -> None:
         self._platform = platform
         self._url = url
@@ -33,6 +34,8 @@ class Supervisor:
         self._members = members
         # The link check just asked these networks, so do not ask them again.
         self._first_replies = dict(first_replies)
+        # Told whether the download has to wait for a network.
+        self._set_waiting = set_waiting
         self._connected: dict[str, NetworkInterface] = {}
         self._tasks: dict[str, asyncio.Task[None]] = {}
         self._last_joined = time.monotonic()
@@ -55,6 +58,7 @@ class Supervisor:
                 found = list(self._connected.values())
             self._apply(found, group)
             self._stop_if_hopeless()
+            await self._report_waiting()
             await asyncio.sleep(self._job.limits.poll_seconds)
 
     def _apply(
@@ -137,8 +141,18 @@ class Supervisor:
             self._platform, interface, member, self._job, addresses, self._expected
         ).run()
 
+    async def _report_waiting(self) -> None:
+        if not self._connected:
+            await self._set_waiting(True)
+        elif any(self._members[name].joined for name in self._connected):
+            await self._set_waiting(False)
+
     def _stop_if_hopeless(self) -> None:
         now = time.monotonic()
+        if not self._connected:
+            # Waiting for a cable or a phone costs nothing, so there is no limit.
+            self._last_joined = now
+            return
         connected = [self._members[name] for name in self._connected]
         # A server that asked us to wait is not a lost network.
         if any(member.joined or member.is_paused() for member in connected):
@@ -146,7 +160,7 @@ class Supervisor:
             return
         notes = {member.note for member in connected if member.note}
         reasons = "".join(f" {note}." for note in sorted(notes))
-        if connected and all(member.refused for member in connected):
+        if all(member.refused for member in connected):
             raise DownloadError(
                 f"No connected network may download this file any more.{reasons}"
             )

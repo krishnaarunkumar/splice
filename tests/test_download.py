@@ -152,16 +152,22 @@ async def test_network_with_another_file_may_not_join(tmp_path: Path) -> None:
         assert download.progress().networks[1].pieces == 0
 
 
-async def test_all_networks_lost(tmp_path: Path) -> None:
-    platform = networks(2)
-    server = FileServer(random_file(), pause={0: 0.01, 1: 0.01})
-    async with downloading(server, tmp_path, platform) as (download, _):
-        running = asyncio.create_task(download.run())
-        await until(lambda: download.progress().done_bytes)
-        fake_source(platform).interfaces.clear()
-        with pytest.raises(DownloadError, match="No network has worked"):
-            await running
-    assert os.listdir(tmp_path) == ["file.bin.part"]
+async def test_connected_networks_that_all_stop_working(tmp_path: Path) -> None:
+    """Unlike no network at all, this ends: waiting would hide the problem."""
+
+    parts = 0
+
+    async def trick(request: web.Request, _: int) -> web.Response | None:
+        nonlocal parts
+        parts += not is_check(request)
+        if parts < 5:
+            return None
+        assert request.transport is not None
+        request.transport.abort()
+        return web.Response()
+
+    server = FileServer(random_file(), trick)
+    await failing(server, tmp_path, "No network has worked")
 
 
 async def test_all_networks_lost_and_back(tmp_path: Path) -> None:

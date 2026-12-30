@@ -17,6 +17,8 @@ from downloader.engine.downloader import Download, DownloadResult
 from downloader.engine.local import Disk
 from downloader.engine.local_linux import LinuxDisk
 from downloader.engine.models import Checksum, DownloadRequest, Limits
+from downloader.engine.resume import ResumeOptions
+from downloader.engine.states import DownloadState
 from downloader.netif.source import Platform
 from downloader.store.database import open_database
 from downloader.store.downloads import DownloadStore
@@ -133,6 +135,62 @@ async def downloading(
             ),
             told,
         )
+
+
+class Bench:
+    """One download that can be run several times, as after a kill or a pause."""
+
+    def __init__(self, store: DownloadStore, number: int, platform: Platform) -> None:
+        self.store = store
+        self.number = number
+        self.platform = platform
+        self.told: list[str] = []
+        self.limits = QUICK
+
+    async def again(self, options: ResumeOptions | None = None) -> Download:
+        if (await self.record()).state is not DownloadState.QUEUED:
+            await self.store.change_state(self.number, DownloadState.QUEUED)
+        return Download(
+            self.platform,
+            await self.record(),
+            self.store,
+            LinuxDisk(),
+            options=options,
+            limits=self.limits,
+            tell=self.told.append,
+        )
+
+    async def record(self) -> DownloadRecord:
+        return await self.store.get(self.number)
+
+    async def pause_early(self) -> None:
+        """Run it, and pause as soon as some pieces are recorded."""
+        download = await self.again()
+        running = asyncio.create_task(download.run())
+        async with asyncio.timeout(10):
+            while not download.progress().done_bytes:  # noqa: ASYNC110
+                await asyncio.sleep(0.005)
+        download.pause()
+        await asyncio.wait({running})
+        assert running.cancelled()
+        assert (await self.record()).state is DownloadState.PAUSED
+
+
+@asynccontextmanager
+async def bench(
+    server: FileServer,
+    folder: Path,
+    platform: Platform | None = None,
+    checksum: Checksum | None = None,
+) -> AsyncIterator[Bench]:
+    async with (
+        serve(server.handle) as base,
+        open_database(_database_of(folder)) as database,
+    ):
+        store = DownloadStore(database)
+        request = DownloadRequest(f"{base}/file.bin", folder, checksum=checksum)
+        record = await store.add(request)
+        yield Bench(store, record.id, platform or networks(2))
 
 
 def _database_of(folder: Path) -> Path:

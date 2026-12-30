@@ -1,9 +1,14 @@
-"""The `splice get` command."""
+"""The commands that download: `splice get`, `resume` and `retry`."""
 
 import asyncio
+import os
+import signal
 import sys
+import threading
 import time
-from collections.abc import Sequence
+from collections.abc import AsyncIterator, Callable, Coroutine, Sequence
+from contextlib import asynccontextmanager, suppress
+from typing import Any
 
 from downloader.engine.downloader import (
     Download,
@@ -13,6 +18,8 @@ from downloader.engine.downloader import (
 )
 from downloader.engine.local import LocalSystem
 from downloader.engine.models import DownloadError, DownloadRequest
+from downloader.engine.resume import ResumeOptions
+from downloader.engine.states import DownloadState
 from downloader.netif.command import flatten_errors
 from downloader.netif.source import (
     Platform,
@@ -117,25 +124,81 @@ def format_network_totals(networks: Sequence[NetworkProgress]) -> list[str]:
 
 
 def _summary(result: DownloadResult, seconds: float) -> str:
-    speed = format_size(result.size / max(seconds, 0.001))
+    new = result.size - result.earlier_bytes
+    speed = format_size(new / max(seconds, 0.001))
+    earlier = (
+        f"{result.earlier_bytes:,} bytes were already there. "
+        if result.earlier_bytes
+        else ""
+    )
     return (
         f"Saved: {clean(str(result.path))}\n"
-        f"{result.size:,} bytes in {seconds:.1f} s ({speed}/s). "
+        f"{earlier}{new:,} bytes in {seconds:.1f} s ({speed}/s). "
         f"Data used: {result.bytes_used:,} bytes."
     )
+
+
+@asynccontextmanager
+async def open_store(local: LocalSystem) -> AsyncIterator[DownloadStore]:
+    async with open_database(local.state_folder / DATABASE_NAME) as database:
+        store = DownloadStore(database)
+        await pause_interrupted(store, local.locks)
+        yield store
+
+
+@asynccontextmanager
+async def hold_or_refuse(local: LocalSystem, download_id: int) -> AsyncIterator[None]:
+    async with hold(local.locks, download_id) as held:
+        if not held:
+            raise DownloadError(
+                f"Download {download_id} is running in another terminal. "
+                "Press Ctrl+C there to pause it first."
+            )
+        yield
 
 
 async def get_file(
     platform: Platform, local: LocalSystem, request: DownloadRequest
 ) -> None:
-    async with open_database(local.state_folder / DATABASE_NAME) as database:
-        store = DownloadStore(database)
-        await pause_interrupted(store, local.locks)
+    async with open_store(local) as store:
         record = await store.add(request)
-        async with hold(local.locks, record.id) as held:
-            if not held:
-                raise StoreError("Another Splice is working on this download.")
-            await _download(platform, local, store, record)
+        async with hold_or_refuse(local, record.id):
+            await _download(platform, local, store, record, ResumeOptions())
+
+
+async def continue_file(
+    platform: Platform,
+    local: LocalSystem,
+    download_id: int,
+    options: ResumeOptions,
+    *,
+    retry: bool,
+) -> None:
+    async with open_store(local) as store:
+        await store.get(download_id)
+        async with hold_or_refuse(local, download_id):
+            state = (await store.get(download_id)).state
+            check_can_continue(download_id, state, retry=retry)
+            if state is not DownloadState.QUEUED:
+                await store.change_state(download_id, DownloadState.QUEUED)
+            record = await store.get(download_id)
+            await _download(platform, local, store, record, options)
+
+
+def check_can_continue(download_id: int, state: DownloadState, *, retry: bool) -> None:
+    right = (
+        {DownloadState.FAILED, DownloadState.CANCELLED}
+        if retry
+        else {DownloadState.PAUSED, DownloadState.QUEUED}
+    )
+    if state in right:
+        return
+    if state is DownloadState.COMPLETED:
+        raise DownloadError(f"Download {download_id} is already complete.")
+    other = "resume" if retry else "retry"
+    raise DownloadError(
+        f"Download {download_id} is {state}. Use `splice {other} {download_id}`."
+    )
 
 
 async def _download(
@@ -143,18 +206,38 @@ async def _download(
     local: LocalSystem,
     store: DownloadStore,
     record: DownloadRecord,
+    options: ResumeOptions,
 ) -> None:
     printer = ProgressPrinter()
-    download = Download(platform, record, store, local.disk, tell=printer.tell)
+    download = Download(
+        platform, record, store, local.disk, options=options, tell=printer.tell
+    )
     printer.tell(f"Download {record.id}: checking the link on every network...")
     try:
         await _show_until_done(download, printer)
-    finally:
+    except BaseException:
         if download.unfinished is not None:
-            printer.tell(
-                f"The unfinished file is kept: {clean(str(download.unfinished))}\n"
-                "This version cannot resume it yet."
-            )
+            kept = clean(str(download.unfinished))
+            printer.tell(f"The unfinished file is kept: {kept}")
+        # A broken database is already the reason why we are here.
+        with suppress(StoreError):
+            if hint := _next_step(await store.get(record.id)):
+                printer.tell(hint)
+        raise
+
+
+def _next_step(record: DownloadRecord) -> str | None:
+    number = record.id
+    if record.state is DownloadState.FAILED:
+        return (
+            f"Try again: `splice retry {number}`. "
+            f"Start again from zero: `splice retry {number} --restart`."
+        )
+    if record.state is DownloadState.COMPLETED:
+        # Ctrl+C came during the very last step.
+        return f"The download is complete: {clean(str(record.final_path))}"
+    # With an error, the error itself says what can be done.
+    return None if record.error else f"Continue later: `splice resume {number}`."
 
 
 async def _show_until_done(download: Download, printer: ProgressPrinter) -> None:
@@ -170,16 +253,45 @@ async def _show_until_done(download: Download, printer: ProgressPrinter) -> None
     printer.tell("\n".join(format_network_totals(progress.networks)))
 
 
-def run_get(platform: Platform, local: LocalSystem, request: DownloadRequest) -> int:
-    """Exit code 0 means that the complete file was saved."""
+def run_async[T](work: Coroutine[Any, Any, T]) -> T:
+    """asyncio.run(), and SIGTERM pauses just like Ctrl+C."""
+
+    async def with_signal() -> T:
+        # Signals only reach the main thread. Tests run commands in others.
+        if threading.current_thread() is threading.main_thread():
+            task = asyncio.current_task()
+            assert task is not None
+            asyncio.get_running_loop().add_signal_handler(signal.SIGTERM, task.cancel)
+        return await work
+
+    return asyncio.run(with_signal())
+
+
+def exit_code_of(action: Callable[[], None]) -> int:
+    """Run a command and explain its errors. 0 means that everything worked."""
     exit_code = 0
     try:
-        asyncio.run(get_file(platform, local, request))
+        action()
+        # Find a closed pipe here, and not when Python ends.
+        sys.stdout.flush()
     except* (DownloadError, SystemCommandError, UnsupportedKernelError) as errors:
         for error in flatten_errors(errors):
             print(f"splice: {error}", file=sys.stderr)
         exit_code = 1
     except* KeyboardInterrupt:
         print("Stopped.", file=sys.stderr)
-        exit_code = 130
+        exit_code = 128 + signal.SIGINT
+    except* asyncio.CancelledError:
+        print("Stopped.", file=sys.stderr)
+        exit_code = 128 + signal.SIGTERM
+    except* BrokenPipeError:
+        # Ctrl+C also stops the `tee` in `splice get ... | tee log`. The download is
+        # recorded by now, and nobody is left to read our output.
+        os.dup2(os.open(os.devnull, os.O_WRONLY), sys.stdout.fileno())
+        exit_code = 1
     return exit_code
+
+
+def run_get(platform: Platform, local: LocalSystem, request: DownloadRequest) -> int:
+    """Exit code 0 means that the complete file was saved."""
+    return exit_code_of(lambda: run_async(get_file(platform, local, request)))

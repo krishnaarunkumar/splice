@@ -5,9 +5,11 @@ import errno
 import hashlib
 import os
 import shutil
+import stat
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
+from enum import Enum, auto
 from pathlib import Path
 
 from downloader.engine.local import Disk
@@ -65,12 +67,7 @@ def create_part_file(folder: Path, name: str, size: int | None) -> PartFile:
     try:
         if not folder.is_dir():
             raise StorageError(f"The folder does not exist: {folder}")
-        free = shutil.disk_usage(folder).free
-        if size is not None and size > free:
-            raise StorageError(
-                f"Not enough free disk space: the file needs {size:,} bytes and "
-                f"{free:,} are free."
-            )
+        _check_space(folder, size or 0)
         number = 0
         while True:
             wanted = numbered_name(name, number)
@@ -85,6 +82,93 @@ def create_part_file(folder: Path, name: str, size: int | None) -> PartFile:
             except FileExistsError:
                 continue
             return PartFile(descriptor, path, wanted, os.fstat(descriptor).st_ino)
+    except OSError as error:
+        raise _explain(error) from error
+
+
+class PartProblem(Enum):
+    MISSING = auto()
+    WRONG_SIZE = auto()
+    OTHER_INODE = auto()
+
+
+def reopen_part_file(
+    path: Path, wanted_name: str, size: int, inode: int | None, *, may_be_empty: bool
+) -> PartFile | PartProblem:
+    """Open an earlier part file, if it is as we left it. No inode: do not compare."""
+    try:
+        try:
+            descriptor = os.open(path, os.O_RDWR | os.O_CLOEXEC | os.O_NOFOLLOW)
+        except FileNotFoundError:
+            return PartProblem.MISSING
+        problem = None
+        try:
+            # Ask the open file, not the path: the path could change in between.
+            found = os.fstat(descriptor)
+            if found.st_size != size and not (may_be_empty and found.st_size == 0):
+                problem = PartProblem.WRONG_SIZE
+            elif inode is not None and found.st_ino != inode:
+                problem = PartProblem.OTHER_INODE
+            else:
+                _check_space(path.parent, size - found.st_blocks * 512)
+                return PartFile(descriptor, path, wanted_name, found.st_ino)
+        except BaseException:
+            os.close(descriptor)
+            raise
+        os.close(descriptor)
+        return problem
+    except OSError as error:
+        raise _explain(error) from error
+
+
+def _check_space(folder: Path, needed: int) -> None:
+    free = shutil.disk_usage(folder).free
+    if needed > free:
+        raise StorageError(
+            f"Not enough free disk space: the file needs {needed:,} bytes and "
+            f"{free:,} are free."
+        )
+
+
+class PartCheck(Enum):
+    SAME = auto()
+    MISSING = auto()
+    # Perhaps another file. On FAT drives it can still be ours.
+    REPLACED = auto()
+
+
+def look_at_part(path: Path, inode: int) -> PartCheck:
+    try:
+        found = path.lstat()
+    except FileNotFoundError:
+        return PartCheck.MISSING
+    except OSError as error:
+        raise _explain(error) from error
+    return PartCheck.SAME if found.st_ino == inode else PartCheck.REPLACED
+
+
+def delete_part(path: Path, inode: int, *, even_if_replaced: bool) -> PartCheck:
+    """The only place that deletes a part file. Call it after the user agreed.
+
+    Says what was found. A replaced file is kept, unless the user agreed to that too.
+    """
+    found = look_at_part(path, inode)
+    if found is PartCheck.SAME or (found is PartCheck.REPLACED and even_if_replaced):
+        try:
+            path.unlink(missing_ok=True)
+        except OSError as error:
+            raise _explain(error) from error
+    return found
+
+
+def remove_placeholder(path: Path) -> None:
+    """Remove the empty file that reserved a final name, after a kill left it."""
+    try:
+        found = path.lstat()
+        if stat.S_ISREG(found.st_mode) and found.st_size == 0:
+            path.unlink()
+    except FileNotFoundError:
+        pass
     except OSError as error:
         raise _explain(error) from error
 
@@ -163,29 +247,27 @@ async def _in_thread[**P, T](
 
 @asynccontextmanager
 async def open_part_file(
-    folder: Path,
-    name: str,
-    size: int | None,
+    get: Callable[[], PartFile],
     disk: Disk,
     remember: Callable[[PartFile], Awaitable[None]],
 ) -> AsyncIterator[PartFile]:
-    """Create the part file and close it at the end. It is never deleted here.
+    """Create or reopen the part file with `get`, and close it at the end.
 
-    `remember` records the file. A cancellation waits for that, because the user
-    could not find or cancel a file that no record knows.
+    It is never deleted here. `remember` records the file. A cancellation waits for
+    that, because the user could not find or cancel a file that no record knows.
     """
 
-    async def create() -> PartFile:
-        part = await asyncio.to_thread(create_part_file, folder, name, size)
+    async def open_and_record() -> PartFile:
+        part = await asyncio.to_thread(get)
         try:
-            await asyncio.to_thread(sync_folder, folder, disk)
+            await asyncio.to_thread(sync_folder, part.path.parent, disk)
             await remember(part)
         except BaseException:
             await asyncio.to_thread(os.close, part.descriptor)
             raise
         return part
 
-    creating = asyncio.create_task(create())
+    creating = asyncio.create_task(open_and_record())
     try:
         part = await finish_first(creating)
     except asyncio.CancelledError:

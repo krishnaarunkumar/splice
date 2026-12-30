@@ -34,7 +34,9 @@ def opened(
     async def remember(_: PartFile) -> None:
         pass
 
-    return open_part_file(folder, name, size, LinuxDisk(), remember)
+    return open_part_file(
+        lambda: storage.create_part_file(folder, name, size), LinuxDisk(), remember
+    )
 
 
 def publish(part: PartFile) -> Path:
@@ -135,7 +137,7 @@ def test_reading_a_checksum() -> None:
 
 
 async def test_cancelling_while_the_file_is_created_still_records_it(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path,
 ) -> None:
     started, go_on = threading.Event(), threading.Event()
     real = storage.create_part_file
@@ -151,10 +153,11 @@ async def test_cancelling_while_the_file_is_created_still_records_it(
         recorded.append(part)
 
     async def use() -> None:
-        async with open_part_file(tmp_path, "a.bin", 1, LinuxDisk(), remember):
+        async with open_part_file(
+            lambda: slow(tmp_path, "a.bin", 1), LinuxDisk(), remember
+        ):
             pytest.fail("the file must not be used after a cancellation")
 
-    monkeypatch.setattr(storage, "create_part_file", slow)
     task = asyncio.create_task(use())
     await asyncio.to_thread(started.wait, 5)
     task.cancel()

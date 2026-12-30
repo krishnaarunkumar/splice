@@ -7,6 +7,7 @@ from enum import StrEnum
 from downloader.engine.models import Limits
 from downloader.engine.stats import NetworkStats
 from downloader.netif.models import NetworkType
+from downloader.store.models import Usage
 
 
 class NetworkStatus(StrEnum):
@@ -35,6 +36,14 @@ class Member:
     last_failure: float = 0.0
     _joined_at: float = 0.0
     _earlier_seconds: float = 0.0
+
+    def restore(self, usage: Usage) -> None:
+        """Add what an earlier run already recorded."""
+        self.stats.bytes_used += usage.bytes_used
+        self.stats.saved_bytes += usage.saved_bytes
+        self.stats.check_bytes += usage.check_bytes
+        self.stats.pieces += usage.pieces
+        self._earlier_seconds += usage.seconds
 
     def join(self) -> None:
         self.joined = True

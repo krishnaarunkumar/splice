@@ -83,6 +83,15 @@ def _find(connection: sqlite3.Connection, download_id: int) -> DownloadRecord:
     return _record(row)
 
 
+def _forget_pieces(connection: sqlite3.Connection, download_id: int) -> None:
+    connection.execute("DELETE FROM pieces WHERE download_id = ?", (download_id,))
+    # The data was used, so bytes_used stays. It is just not in the file.
+    connection.execute(
+        "UPDATE usage SET saved_bytes = 0, pieces = 0 WHERE download_id = ?",
+        (download_id,),
+    )
+
+
 class DownloadStore:
     def __init__(self, database: Database) -> None:
         self._database = database
@@ -165,24 +174,46 @@ class DownloadStore:
                     " final_path = NULL WHERE id = ?",
                     values,
                 )
+                _forget_pieces(connection, download_id)
+
+        await self._database.run(work)
+
+    async def set_part_inode(self, download_id: int, inode: int) -> None:
+        """The user confirmed that the file is still the same one."""
+
+        def work(connection: sqlite3.Connection) -> None:
+            with transaction(connection):
                 connection.execute(
-                    "DELETE FROM pieces WHERE download_id = ?", (download_id,)
-                )
-                # The data was used, so bytes_used stays. It is just not in the file.
-                connection.execute(
-                    "UPDATE usage SET saved_bytes = 0, pieces = 0"
-                    " WHERE download_id = ?",
-                    (download_id,),
+                    "UPDATE downloads SET part_inode = ? WHERE id = ?",
+                    (inode, download_id),
                 )
 
         await self._database.run(work)
 
-    async def set_final_path(self, download_id: int, path: Path) -> None:
+    async def cancel(self, download_id: int) -> None:
+        """Forget the file and its pieces. The used data stays counted."""
+
+        def work(connection: sqlite3.Connection) -> None:
+            with transaction(connection):
+                state = _find(connection, download_id).state
+                check_change(state, DownloadState.CANCELLED)
+                connection.execute(
+                    "UPDATE downloads SET state = ?, error = NULL, size = NULL,"
+                    " etag = NULL, last_modified = NULL, piece_size = NULL,"
+                    " wanted_name = NULL, part_path = NULL, part_inode = NULL,"
+                    " final_path = NULL WHERE id = ?",
+                    (DownloadState.CANCELLED.value, download_id),
+                )
+                _forget_pieces(connection, download_id)
+
+        await self._database.run(work)
+
+    async def set_final_path(self, download_id: int, path: Path | None) -> None:
         def work(connection: sqlite3.Connection) -> None:
             with transaction(connection):
                 connection.execute(
                     "UPDATE downloads SET final_path = ? WHERE id = ?",
-                    (os.fsencode(path), download_id),
+                    (None if path is None else os.fsencode(path), download_id),
                 )
 
         await self._database.run(work)
@@ -243,6 +274,18 @@ class DownloadStore:
                 "SELECT piece_index FROM pieces WHERE download_id = ?", (download_id,)
             )
             return {row["piece_index"] for row in rows}
+
+        return await self._database.run(work)
+
+    async def saved_bytes(self) -> dict[int, int]:
+        """How much of each download is safely in its file."""
+
+        def work(connection: sqlite3.Connection) -> dict[int, int]:
+            rows = connection.execute(
+                "SELECT download_id, SUM(saved_bytes) AS saved FROM usage"
+                " GROUP BY download_id"
+            )
+            return {row["download_id"]: row["saved"] for row in rows}
 
         return await self._database.run(work)
 
