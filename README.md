@@ -95,7 +95,9 @@ network. It never replaces an existing file: the new one becomes `file (1).iso`.
 
 The progress shows the speed, data used and pieces of each network. "Data used"
 includes pieces that failed or were fetched twice, but not HTTP headers or
-encryption. At the end, Splice prints for each network the bytes and the share of the
+encryption. If `wlan0` changes to another Wi-Fi during a download, that is another
+network: Splice checks the link again and shows both, as `wlan0 (Home)` and
+`wlan0 (Cafe)`. At the end, Splice prints for each network the bytes and the share of the
 file, the pieces, the average speed while it took part, and how many bytes were
 duplicated or retried. After an error or Ctrl+C the unfinished `.part` file is kept
 and its path is printed. The exit code is 0 if the complete file was saved.
@@ -153,6 +155,9 @@ cannot send parts can only start again from zero.
   On these drives, common for USB sticks, the number can change when the drive is
   connected again. Splice then cannot tell whether it is the same file, although it may
   still be good. If you are sure, use `splice resume ID --same-file`.
+- **Recognising networks:** Splice knows a phone by its USB serial number, a Wi-Fi by its
+  name and an adapter by its MAC address. Two Wi-Fis with the same name count as one. The
+  other limits are in [milestone 5](docs/changes/milestone-5.md).
 - **No pause from another terminal:** press Ctrl+C where the download runs.
 - **Links of cancelled downloads** stay in the database, so that `retry` can work.
   `splice remove` deletes them.

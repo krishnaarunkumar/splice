@@ -69,6 +69,31 @@ async def test_monitor_follows_plugging_and_unplugging() -> None:
         running.cancel()
 
 
+async def test_monitor_survives_a_failed_look() -> None:
+    """Otherwise it would take every running download down with it."""
+
+    class Flaky(FakeNetworks):
+        broken = False
+
+        async def list_interfaces(self) -> list[NetworkInterface]:
+            if self.broken:
+                raise SystemCommandError("ip did not answer in time")
+            return await super().list_interfaces()
+
+    networks = Flaky(LOOPBACK)
+    monitor = NetworkMonitor(fake_platform(networks), REFUSED, poll_seconds=0.01)
+    async with asyncio.timeout(5), asyncio.TaskGroup() as group:
+        running = group.create_task(monitor.run())
+        await wait_for_status(monitor, [Reachability.OFFLINE])
+        networks.broken = True
+        await asyncio.sleep(0.05)
+        assert len(monitor.reports()) == 1
+        networks.broken = False
+        networks.interfaces.clear()
+        await wait_for_status(monitor, [])
+        running.cancel()
+
+
 async def test_watch_prints_the_first_result(
     capsys: pytest.CaptureFixture[str],
 ) -> None:

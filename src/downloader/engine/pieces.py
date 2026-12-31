@@ -2,9 +2,9 @@
 
 import asyncio
 import time
-from collections.abc import Callable, Collection, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
-from enum import Enum, auto
+from enum import Enum, IntEnum, auto
 
 from downloader.engine.models import DownloadError, Limits, Piece
 
@@ -46,12 +46,47 @@ class PieceState(Enum):
     DONE = auto()
 
 
+class ShownState(IntEnum):
+    """What the piece map shows. The numbers are part of the API."""
+
+    WAITING = 0
+    FETCHING = 1
+    SAVING = 2
+    DONE = 3
+
+
+_SHOWN = {
+    PieceState.WAITING: ShownState.WAITING,
+    PieceState.FETCHING: ShownState.FETCHING,
+    PieceState.WRITING: ShownState.SAVING,
+    PieceState.WRITTEN: ShownState.SAVING,
+    PieceState.DONE: ShownState.DONE,
+}
+
+
+@dataclass(frozen=True, slots=True)
+class ShownPiece:
+    state: ShownState
+    # The number of the network that fetches or fetched it. None while it waits.
+    network: int | None = None
+
+
+def show_saved(count: int, completed: Mapping[int, int]) -> list[ShownPiece]:
+    """The pieces of a download that is not running, from what is recorded."""
+    return [
+        ShownPiece(ShownState.DONE, completed[index])
+        if index in completed
+        else ShownPiece(ShownState.WAITING)
+        for index in range(count)
+    ]
+
+
 @dataclass(eq=False, slots=True)
 class Attempt:
     """One worker fetching one piece."""
 
     piece: Piece
-    network: str
+    network: int
     started: float
     received: int = 0
     # Another worker delivered the piece first, so this result is not wanted.
@@ -77,7 +112,17 @@ class _Record:
     state: PieceState = PieceState.WAITING
     attempts: list[Attempt] = field(default_factory=list)
     failures: int = 0
-    failed_on: set[str] = field(default_factory=set)
+    failed_on: set[int] = field(default_factory=set)
+    # Whose data is used, once that is decided.
+    network: int | None = None
+
+
+def _show(record: _Record) -> ShownPiece:
+    network = record.network
+    if record.state is PieceState.FETCHING:
+        # Two networks may fetch it at the end. The first one is shown.
+        network = next(item.network for item in record.attempts if not item.superseded)
+    return ShownPiece(_SHOWN[record.state], network)
 
 
 class PieceBoard:
@@ -91,8 +136,8 @@ class PieceBoard:
         self,
         pieces: Sequence[Piece],
         limits: Limits,
-        working_networks: Callable[[], set[str]],
-        completed: Collection[int] = (),
+        working_networks: Callable[[], set[int]],
+        completed: Mapping[int, int] | None = None,
     ) -> None:
         self._limits = limits
         self._working_networks = working_networks
@@ -103,14 +148,20 @@ class PieceBoard:
         self.done_bytes = 0
         self._left = len(pieces)
         self.finished = asyncio.Event()
+        completed = completed or {}
         for piece in pieces:
             if piece.index in completed:
                 # An earlier run already recorded it.
+                self._records[piece].network = completed[piece.index]
                 self.finish(piece)
             else:
                 self._queue.put_nowait(piece)
 
-    async def next_attempt(self, network: str, connection_speed: float) -> Attempt:
+    def show(self) -> list[ShownPiece]:
+        """Every piece in order, for the piece map."""
+        return [_show(record) for record in self._records.values()]
+
+    async def next_attempt(self, network: int, connection_speed: float) -> Attempt:
         """Wait for a piece that this network should fetch."""
         while True:
             piece = self._take_waiting(network) or self._find_stuck(
@@ -125,7 +176,7 @@ class PieceBoard:
                 return attempt
             await self._wait_for_work()
 
-    def _take_waiting(self, network: str) -> Piece | None:
+    def _take_waiting(self, network: int) -> Piece | None:
         for _ in range(self._queue.qsize()):
             piece = self._queue.get_nowait()
             record = self._records[piece]
@@ -135,10 +186,10 @@ class PieceBoard:
             return piece
         return None
 
-    def _untried_networks(self, record: _Record) -> set[str]:
+    def _untried_networks(self, record: _Record) -> set[int]:
         return self._working_networks() - record.failed_on
 
-    def _find_stuck(self, network: str, connection_speed: float) -> Piece | None:
+    def _find_stuck(self, network: int, connection_speed: float) -> Piece | None:
         """The piece that a slower network would finish last, if we are quicker."""
         now = time.monotonic()
         found: Piece | None = None
@@ -179,6 +230,7 @@ class PieceBoard:
         if record.state is not PieceState.FETCHING:
             return False
         record.state = PieceState.WRITING
+        record.network = attempt.network
         for other in record.attempts:
             if other is not attempt:
                 other.stop()
@@ -203,7 +255,7 @@ class PieceBoard:
         self._active.remove(attempt)
         unwritten = record.state is PieceState.WRITING and not attempt.superseded
         if unwritten or (record.state is PieceState.FETCHING and not record.attempts):
-            record.state = PieceState.WAITING
+            record.state, record.network = PieceState.WAITING, None
             self._queue.put_nowait(attempt.piece)
 
     def avoid(self, attempt: Attempt) -> None:

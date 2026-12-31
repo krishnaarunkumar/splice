@@ -113,7 +113,7 @@ Everything in `engine/` is new. Methods are written as `Class.method`.
 | `NetworkStats.add_bytes` | New | Counts bytes as data used | count | `fetch_piece`, `BodyReader.read`, `add_check` |
 | `NetworkStats.add_saved`, `NetworkStats.add_speed` | New | Count a piece; update the speed of one connection. One function until milestone 4 | size; size, seconds | `_save_now`; `_store` |
 | `NetworkStatus` (enum) | New | The states shown to the user | - | `Member` |
-| `Member` (dataclass) | New | One network during the whole download | - | `_run`, `_apply` |
+| `Member` (class) | New | One network during the whole download | - | `Members` (milestone 5) |
 | `Member.join`, `Member.leave` | New | Start and stop the clock of a network | none | `NetworkDownload.run`, `WholeDownload.run`; `leave` also by `_apply` |
 | `Member.joined_seconds` | New | How long it took part | none → seconds | `leave`, `average_speed`, `WholeDownload.run` |
 | `Member.average_speed` | New | Received bytes for each second it took part | none → bytes per second | `Download.progress` |
@@ -209,7 +209,7 @@ Everything in `engine/` is new. Methods are written as `Class.method`.
 | `Download._in_one_go` | New | Sets up `WholeDownload` | report, address → path | `_run` |
 | `Download._complete` | New | Checksum, then the real name | part → path | `_in_pieces`, `_in_one_go` |
 | `format_size` | New | `1.5 KB` | bytes → text | `_network_line`, `format_progress`, `format_network_totals`, `_summary` |
-| `_network_line` | New | One network as text | progress, width → text | `format_progress` |
+| `_network_line` | New | One network as text | progress, name → text | `format_progress` |
 | `format_progress` | New | All progress lines | `Progress` → lines | `show` |
 | `ProgressPrinter` | New | Redraws a screen, or writes plain lines | - | `get_file` |
 | `ProgressPrinter.tell` | New | Prints a message | text | `Download`, `get_file` |

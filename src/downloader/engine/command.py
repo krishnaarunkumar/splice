@@ -6,16 +6,18 @@ import signal
 import sys
 import threading
 import time
-from collections.abc import AsyncIterator, Callable, Coroutine, Sequence
-from contextlib import asynccontextmanager, suppress
+from collections.abc import Callable, Coroutine, Sequence
+from contextlib import suppress
 from typing import Any
 
+from downloader.engine.actions import hold_or_refuse, open_store, queue_again
 from downloader.engine.downloader import (
     Download,
     DownloadResult,
     NetworkProgress,
     Progress,
 )
+from downloader.engine.hints import with_hint
 from downloader.engine.local import LocalSystem
 from downloader.engine.models import DownloadError, DownloadRequest
 from downloader.engine.resume import ResumeOptions
@@ -28,9 +30,7 @@ from downloader.netif.source import (
     UnsupportedKernelError,
 )
 from downloader.probe.headers import clean
-from downloader.store.database import DATABASE_NAME, open_database
 from downloader.store.downloads import DownloadStore
-from downloader.store.locks import hold, pause_interrupted
 from downloader.store.migrations import StoreError
 from downloader.store.models import DownloadRecord
 
@@ -47,10 +47,19 @@ def format_size(count: float) -> str:
     return f"{count:.1f} TB"
 
 
-def _network_line(item: NetworkProgress, name_width: int) -> str:
+def network_names(networks: Sequence[NetworkProgress]) -> list[str]:
+    """Interface names. If wlan0 was two Wi-Fis, their own names tell them apart."""
+    names = [item.name for item in networks]
+    return [
+        f"{item.name} ({item.label})" if names.count(item.name) > 1 else item.name
+        for item in networks
+    ]
+
+
+def _network_line(item: NetworkProgress, name: str) -> str:
     note = f" ({item.note})" if item.note else ""
     return (
-        f"  {item.name:<{name_width}}  {format_size(item.speed):>10}/s  "
+        f"  {name}  {format_size(item.speed):>10}/s  "
         f"{format_size(item.bytes_used):>10} used  {item.pieces:>5} pieces  "
         f"{item.status}{note}"
     )
@@ -72,10 +81,14 @@ def format_progress(progress: Progress) -> list[str]:
         first = f"{percent}%  {format_size(done)} of {format_size(total)}"
     else:
         first = f"{format_size(done)}, total size unknown"
-    width = max((len(item.name) for item in progress.networks), default=0)
+    names = network_names(progress.networks)
+    width = max((len(name) for name in names), default=0)
     return [
         f"{first}  {format_size(speed)}/s",
-        *(_network_line(item, width) for item in progress.networks),
+        *(
+            _network_line(item, name.ljust(width))
+            for item, name in zip(progress.networks, names, strict=True)
+        ),
     ]
 
 
@@ -117,13 +130,14 @@ class ProgressPrinter:
 def format_network_totals(networks: Sequence[NetworkProgress]) -> list[str]:
     """What each network did. The bytes and shares are those of the saved file."""
     total = sum(item.saved_bytes for item in networks)
-    width = max((len(item.name) for item in networks), default=0)
+    names = network_names(networks)
+    width = max((len(name) for name in names), default=0)
     lines = []
-    for item in networks:
+    for item, name in zip(networks, names, strict=True):
         share = item.saved_bytes / total if total else 0.0
         pieces = "piece " if item.pieces == 1 else "pieces"
         lines.append(
-            f"  {item.name:<{width}}  {item.saved_bytes:>15,} bytes  {share:>6.1%}  "
+            f"  {name:<{width}}  {item.saved_bytes:>15,} bytes  {share:>6.1%}  "
             f"{item.pieces:>5} {pieces}  average {format_size(item.average_speed)}/s"
         )
         if item.extra_bytes:
@@ -160,25 +174,6 @@ def _summary(result: DownloadResult, seconds: float) -> str:
     )
 
 
-@asynccontextmanager
-async def open_store(local: LocalSystem) -> AsyncIterator[DownloadStore]:
-    async with open_database(local.state_folder / DATABASE_NAME) as database:
-        store = DownloadStore(database)
-        await pause_interrupted(store, local.locks)
-        yield store
-
-
-@asynccontextmanager
-async def hold_or_refuse(local: LocalSystem, download_id: int) -> AsyncIterator[None]:
-    async with hold(local.locks, download_id) as held:
-        if not held:
-            raise DownloadError(
-                f"Download {download_id} is running in another terminal. "
-                "Press Ctrl+C there to pause it first."
-            )
-        yield
-
-
 async def get_file(
     platform: Platform, local: LocalSystem, request: DownloadRequest
 ) -> None:
@@ -197,51 +192,13 @@ async def continue_file(
     retry: bool,
     networks: tuple[str, ...] | None = None,
 ) -> None:
-    """`networks` replaces the earlier choice. Empty means every network."""
     async with open_store(local) as store:
         await store.get(download_id)
         async with hold_or_refuse(local, download_id):
-            state = (await store.get(download_id)).state
-            check_can_continue(download_id, state, retry=retry)
-            if networks is not None:
-                await _change_networks(platform, store, download_id, networks)
-            if state is not DownloadState.QUEUED:
-                await store.change_state(download_id, DownloadState.QUEUED)
-            record = await store.get(download_id)
-            await _download(platform, local, store, record, options)
-
-
-async def _change_networks(
-    platform: Platform,
-    store: DownloadStore,
-    download_id: int,
-    networks: tuple[str, ...],
-) -> None:
-    if networks:
-        # Before anything is changed, so that a wrong name does no harm.
-        found = await platform.network_source.list_interfaces()
-        if not any(interface.name in networks for interface in found):
-            raise DownloadError(
-                f"Not connected: {', '.join(networks)}. Run `splice networks` to see "
-                "the names."
+            record = await queue_again(
+                platform, store, download_id, retry=retry, networks=networks
             )
-    await store.set_networks(download_id, networks or None)
-
-
-def check_can_continue(download_id: int, state: DownloadState, *, retry: bool) -> None:
-    right = (
-        {DownloadState.FAILED, DownloadState.CANCELLED}
-        if retry
-        else {DownloadState.PAUSED, DownloadState.QUEUED}
-    )
-    if state in right:
-        return
-    if state is DownloadState.COMPLETED:
-        raise DownloadError(f"Download {download_id} is already complete.")
-    other = "resume" if retry else "retry"
-    raise DownloadError(
-        f"Download {download_id} is {state}. Use `splice {other} {download_id}`."
-    )
+            await _download(platform, local, store, record, options)
 
 
 async def _download(
@@ -317,7 +274,7 @@ def run_async[T](work: Coroutine[Any, Any, T]) -> T:
     return asyncio.run(with_signal())
 
 
-def exit_code_of(action: Callable[[], None]) -> int:
+def exit_code_of(action: Callable[[], None], download_id: int | None = None) -> int:
     """Run a command and explain its errors. 0 means that everything worked."""
     exit_code = 0
     try:
@@ -326,7 +283,12 @@ def exit_code_of(action: Callable[[], None]) -> int:
         sys.stdout.flush()
     except* (DownloadError, SystemCommandError, UnsupportedKernelError) as errors:
         for error in flatten_errors(errors):
-            print(f"splice: {error}", file=sys.stderr)
+            text = (
+                with_hint(error, download_id)
+                if isinstance(error, DownloadError)
+                else str(error)
+            )
+            print(f"splice: {text}", file=sys.stderr)
         exit_code = 1
     except* KeyboardInterrupt:
         print("Stopped.", file=sys.stderr)

@@ -73,8 +73,8 @@ def downgrade_warning(*, has_checksum: bool) -> str:
         return f"{text} Your checksum will show at the end if it was changed."
     return (
         f"{text} Splice cannot notice that without a checksum. Look for one on an "
-        "https page and use `splice get --checksum`, or find a link that stays on "
-        "https."
+        "https page and give it when you start the download, or find a link that "
+        "stays on https."
     )
 
 
@@ -132,7 +132,7 @@ def _judge(url: str, checks: Sequence[NetworkCheck]) -> LinkReport:
         return LinkReport(
             LinkResult.READY_MULTI,
             f"{len(ranged)} of {len(checks)} networks can download parts of this file.",
-            "Nothing to fix. Download it with `splice get`.",
+            "Nothing to fix. You can download it.",
             url,
             tuple(checks),
             warning=warning,
@@ -192,9 +192,7 @@ def _no_file(url: str, checks: Sequence[NetworkCheck]) -> LinkReport:
             next_step = "Check that the link is right, or get a new one."
     elif checks:
         explanation = "No network got an answer from the server."
-        next_step = (
-            "Run `splice networks` to test your connections, and check the link."
-        )
+        next_step = "Test your networks, and check the link."
     else:
         explanation = "No network is connected."
         next_step = "Connect a network, then check again."

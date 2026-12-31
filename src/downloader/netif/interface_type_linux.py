@@ -64,13 +64,13 @@ def detect_type(class_net: Path, name: str) -> NetworkType:
     if (interface / "wireless").exists() or (interface / "phy80211").exists():
         return NetworkType.WIFI
     device = (interface / "device").resolve()
-    if _link_name(device / "subsystem") != "usb":
+    if link_name(device / "subsystem") != "usb":
         return NetworkType.ETHERNET
     return _detect_usb_type(interface, device)
 
 
 def _detect_usb_type(interface: Path, usb_interface: Path) -> NetworkType:
-    driver = _link_name(usb_interface / "driver")
+    driver = link_name(usb_interface / "driver")
     if driver in PHONE_DRIVERS:
         return NetworkType.USB_TETHER
     if driver in ADAPTER_DRIVERS:
@@ -82,7 +82,7 @@ def _detect_usb_type(interface: Path, usb_interface: Path) -> NetworkType:
 
 
 def _weigh_usb_signs(interface: Path, usb_device: Path) -> NetworkType:
-    vendor = _read(usb_device / "idVendor").lower()
+    vendor = read_text(usb_device / "idVendor").lower()
     phone_interface = _has_phone_interface(usb_device)
     if vendor in ADAPTER_VENDORS:
         # An adapter has a factory MAC address. A made-up one contradicts the
@@ -100,35 +100,35 @@ def _has_phone_interface(usb_device: Path) -> bool:
 
 
 def _is_phone_interface(usb_interface: Path) -> bool:
-    interface_class = _read(usb_interface / "bInterfaceClass")
+    interface_class = read_text(usb_interface / "bInterfaceClass")
     description = (
         interface_class,
-        _read(usb_interface / "bInterfaceSubClass"),
-        _read(usb_interface / "bInterfaceProtocol"),
+        read_text(usb_interface / "bInterfaceSubClass"),
+        read_text(usb_interface / "bInterfaceProtocol"),
     )
     return (
         description == ADB_INTERFACE
         or interface_class == STILL_IMAGE_CLASS
-        or _read(usb_interface / "interface") in PHONE_INTERFACE_NAMES
+        or read_text(usb_interface / "interface") in PHONE_INTERFACE_NAMES
     )
 
 
 def _has_made_up_mac(interface: Path) -> bool:
     # Privacy tools may replace an adapter's MAC, which says nothing about it.
-    if _read(interface / "addr_assign_type") == MAC_SET_BY_USER:
+    if read_text(interface / "addr_assign_type") == MAC_SET_BY_USER:
         return False
     try:
-        first_byte = int(_read(interface / "address")[:2], 16)
+        first_byte = int(read_text(interface / "address")[:2], 16)
     except ValueError:
         return False
     return bool(first_byte & LOCALLY_ADMINISTERED_BIT)
 
 
-def _link_name(link: Path) -> str:
+def link_name(link: Path) -> str:
     return link.resolve().name if link.exists() else ""
 
 
-def _read(path: Path) -> str:
+def read_text(path: Path) -> str:
     try:
         return path.read_text(errors="replace").strip()
     except OSError:

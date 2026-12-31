@@ -91,7 +91,7 @@ class NetworkDownload:
         while True:
             await self._wait_while_paused()
             attempt = await self._job.board.next_attempt(
-                self._member.name, self._member.stats.connection_speed
+                self._member.id, self._member.stats.connection_speed
             )
             if self._member.is_paused():
                 # Another connection was told to wait while this one was idle.
@@ -139,7 +139,7 @@ class NetworkDownload:
         seconds = time.monotonic() - attempt.started
         await asyncio.to_thread(write_at, self._job.part, data, attempt.piece.start)
         self._job.board.written(attempt)
-        self._job.checkpoint.add(self._member.name, attempt.piece.size, attempt.piece)
+        self._job.checkpoint.add(self._member, attempt.piece.size, attempt.piece)
         self._member.stats.add_speed(attempt.piece.size, seconds)
         self._member.failures_in_a_row = 0
         self._member.note = None

@@ -9,7 +9,7 @@ recorded piece is always on the disk.
 """
 
 import asyncio
-from collections.abc import AsyncIterator, Callable, Mapping
+from collections.abc import AsyncIterator, Callable, Mapping, Sequence
 from contextlib import asynccontextmanager, suppress
 from dataclasses import dataclass
 from datetime import date
@@ -33,7 +33,7 @@ def local_today() -> date:
 class _Written:
     """In the file, but perhaps not on the disk yet."""
 
-    network: str
+    member: Member
     size: int
     # None for a file that was downloaded in one go.
     piece: Piece | None
@@ -55,7 +55,7 @@ class Checkpoint:
         download_id: int,
         part: PartFile,
         disk: Disk,
-        members: Mapping[str, Member],
+        members: Sequence[Member],
         limits: Limits,
         on_saved: Callable[[Piece], None] = lambda _: None,
     ) -> None:
@@ -69,13 +69,13 @@ class Checkpoint:
         self._written: list[_Written] = []
         self._new_piece = asyncio.Event()
         # Earlier runs are already recorded, so only what comes now is new.
-        self._counted = {name: _total(member) for name, member in members.items()}
+        self._counted = {member: _total(member) for member in members}
         self._sync_failed = False
         self._store_failed = False
 
-    def add(self, network: str, size: int, piece: Piece | None = None) -> None:
+    def add(self, member: Member, size: int, piece: Piece | None = None) -> None:
         """Call only after the data was written to the file."""
-        self._written.append(_Written(network, size, piece))
+        self._written.append(_Written(member, size, piece))
         self._new_piece.set()
 
     @asynccontextmanager
@@ -119,11 +119,13 @@ class Checkpoint:
         if self._sync_failed:
             # After an error, Linux may drop the data and report success next time.
             group = []
-        totals = {name: _total(member) for name, member in self._members.items()}
+        totals = {member: _total(member) for member in self._members}
         usage = self._new_usage(totals, group)
         if not usage:
             return
-        pieces = [item.piece.index for item in group if item.piece is not None]
+        pieces = {
+            item.piece.index: item.member.id for item in group if item.piece is not None
+        }
         try:
             await self._store.save_progress(self._download_id, pieces, usage)
         except StoreError:
@@ -131,7 +133,7 @@ class Checkpoint:
             raise
         self._counted = totals
         for item in group:
-            self._members[item.network].stats.add_saved(item.size)
+            item.member.stats.add_saved(item.size)
             if item.piece is not None:
                 self._on_saved(item.piece)
 
@@ -145,20 +147,19 @@ class Checkpoint:
             raise
 
     def _new_usage(
-        self, totals: Mapping[str, _Counted], group: list[_Written]
+        self, totals: Mapping[Member, _Counted], group: list[_Written]
     ) -> list[Usage]:
         """Only what was added since the last commit, so nothing counts twice."""
         day = local_today()
         usage = []
-        for name, total in totals.items():
-            before = self._counted.get(name, _Counted())
-            sizes = [item.size for item in group if item.network == name]
+        for member, total in totals.items():
+            before = self._counted.get(member, _Counted())
+            sizes = [item.size for item in group if item.member is member]
             if total == before and not sizes:
                 continue
             usage.append(
                 Usage(
-                    name,
-                    self._members[name].type,
+                    member.id,
                     day,
                     total.bytes_used - before.bytes_used,
                     sum(sizes),

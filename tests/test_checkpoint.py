@@ -2,7 +2,7 @@
 
 import asyncio
 import os
-from collections.abc import Collection, Sequence
+from collections.abc import Mapping, Sequence
 from datetime import date, timedelta
 from pathlib import Path
 
@@ -70,7 +70,7 @@ async def test_pieces_are_recorded_only_after_the_sync(
     async def save(
         store: DownloadStore,
         number: int,
-        pieces: Collection[int],
+        pieces: Mapping[int, int],
         usage: Sequence[Usage],
     ) -> None:
         assert {index * piece_size for index in pieces} <= disk.safe

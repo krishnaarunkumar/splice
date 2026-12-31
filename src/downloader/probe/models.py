@@ -3,7 +3,7 @@
 from dataclasses import dataclass
 from enum import StrEnum
 
-from downloader.netif.models import NetworkType
+from downloader.netif.models import NetworkInterface, NetworkType
 
 
 class LinkResult(StrEnum):
@@ -119,12 +119,19 @@ class Retry:
 
 @dataclass(frozen=True, slots=True)
 class NetworkCheck:
-    interface_name: str
-    network_type: NetworkType
+    interface: NetworkInterface
     reply: Reply
     tries: int = 1
     # We stopped waiting because another network works. It may still be fine.
     unfinished: bool = False
+
+    @property
+    def interface_name(self) -> str:
+        return self.interface.name
+
+    @property
+    def network_type(self) -> NetworkType:
+        return self.interface.type
 
 
 @dataclass(frozen=True, slots=True)

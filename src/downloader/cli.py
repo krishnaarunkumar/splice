@@ -16,7 +16,7 @@ from downloader.engine.manage import (
     run_remove,
     run_remove_finished,
 )
-from downloader.engine.models import Checksum, DownloadRequest
+from downloader.engine.models import MOST_CONNECTIONS, Checksum, DownloadRequest
 from downloader.engine.replace import run_replace_link
 from downloader.engine.storage import parse_checksum
 from downloader.netif.command import run_networks
@@ -38,9 +38,6 @@ class Command(StrEnum):
     RETRY = "retry"
     SERVE = "serve"
     VERSION = "version"
-
-
-MOST_CONNECTIONS = 16
 
 
 def _connections(text: str) -> int:

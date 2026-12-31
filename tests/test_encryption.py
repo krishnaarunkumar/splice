@@ -165,7 +165,7 @@ async def test_check_command_warns(
     assert await asyncio.to_thread(run_check, networks(2), f"{link}/f") == 0
     output = capsys.readouterr().out
     assert f"Warning: {WARNING}" in output
-    assert "splice get --checksum" in output
+    assert "without a checksum" in output
     assert output.count("Not encrypted: https redirected to http") == 2
     assert "Nothing to fix" not in output
     assert "hidden" not in output
@@ -201,7 +201,7 @@ async def test_get_command_warns_and_says_how_it_ended(
         assert "Your checksum will show" in output
         assert "Verified: the sha256 checksum is right." in output
     else:
-        assert "splice get --checksum" in output
+        assert "without a checksum" in output
         assert "Complete, checksum not provided. Warning: the file came" in output
 
 

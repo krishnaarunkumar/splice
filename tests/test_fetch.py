@@ -39,7 +39,7 @@ async def fetch(
     attempt: Attempt | None = None,
     stats: NetworkStats | None = None,
 ) -> bytes:
-    attempt = attempt or Attempt(PIECE, "net0", time.monotonic())
+    attempt = attempt or Attempt(PIECE, 1, time.monotonic())
     stats = stats or NetworkStats()
     async with serve(handler) as base, aiohttp.ClientSession() as session:
         data = await fetch_piece(
@@ -269,7 +269,7 @@ async def test_refused_connection() -> None:
             await fetch_piece(
                 session,
                 "http://127.0.0.1:1/f",
-                Attempt(PIECE, "net0", 0),
+                Attempt(PIECE, 1, 0),
                 STRONG,
                 LIMITS,
                 count_bytes=lambda _: None,
@@ -280,7 +280,7 @@ async def test_refused_connection() -> None:
 
 @pytest.mark.parametrize("first", [0, 20])
 async def test_unwanted_request_stops_at_once(first: int) -> None:
-    attempt = Attempt(PIECE, "net0", time.monotonic())
+    attempt = Attempt(PIECE, 1, time.monotonic())
     started = time.monotonic()
     asyncio.get_running_loop().call_later(0.1, attempt.stop)
     with pytest.raises(SupersededError):

@@ -24,7 +24,8 @@ from downloader.engine.downloader import NetworkProgress, Progress
 from downloader.engine.local_linux import linux_system
 from downloader.engine.member import Member, NetworkStatus
 from downloader.engine.models import Checksum, DownloadRequest
-from downloader.netif.models import NetworkType
+from downloader.netif.models import NetworkIdentity, NetworkType
+from downloader.store.models import NetworkRecord
 
 
 @pytest.fixture
@@ -160,6 +161,8 @@ def test_progress_lines() -> None:
             1000,
             (
                 NetworkProgress(
+                    1,
+                    "My phone",
                     "usb0",
                     "USB tether",
                     NetworkStatus.WAITING,
@@ -215,7 +218,18 @@ def test_nothing_is_left_of_the_progress_after_ctrl_c(
 def totals(name: str, saved: int, pieces: int, extra: int) -> NetworkProgress:
     status = NetworkStatus.DOWNLOADING
     return NetworkProgress(
-        name, "Wi-Fi", status, None, 0, saved + extra, pieces, saved, extra, 2048
+        1,
+        name,
+        name,
+        "Wi-Fi",
+        status,
+        None,
+        0,
+        saved + extra,
+        pieces,
+        saved,
+        extra,
+        2048,
     )
 
 
@@ -236,7 +250,11 @@ def test_average_speed_leaves_out_the_time_away(
 ) -> None:
     now = 100.0
     monkeypatch.setattr("downloader.engine.member.time.monotonic", lambda: now)
-    member = Member("usb0", NetworkType.USB_TETHER)
+    member = Member(
+        NetworkRecord(
+            1, NetworkIdentity.by_name("usb0"), "usb0", NetworkType.USB_TETHER
+        )
+    )
     assert member.average_speed() == 0
     member.join()
     member.stats.add_bytes(3000)

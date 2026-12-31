@@ -11,7 +11,7 @@ from downloader.netif.models import (
     Reachability,
 )
 from downloader.netif.reachability import check_internet
-from downloader.netif.source import Platform
+from downloader.netif.source import Platform, SystemCommandError
 
 POLL_SECONDS = 1.0
 CHECK_SECONDS = 30.0
@@ -58,10 +58,19 @@ class NetworkMonitor:
         return list(self._reports.values())
 
     async def run(self) -> None:
+        """Raises SystemCommandError only if already the first look fails."""
         async with asyncio.TaskGroup() as group:
             first_look = True
             while True:
-                found = await self._platform.network_source.list_interfaces()
+                try:
+                    found = await self._platform.network_source.list_interfaces()
+                except SystemCommandError:
+                    if first_look:
+                        raise
+                    # Running downloads must not end because of this. Keep the old
+                    # view and look again.
+                    await asyncio.sleep(self._poll_seconds)
+                    continue
                 changed = self._apply(found, group)
                 if changed or first_look:
                     self.updated.set()

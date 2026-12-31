@@ -1,8 +1,9 @@
 # Architecture
 
 This is the **planned** design. Today `netif`, `probe`, `engine`, `store`, the command
-line and a placeholder dashboard exist. For now, the commands use these packages
-directly, without `api`. `engine` also decides which network fetches which piece, and
+line and a placeholder dashboard exist. The commands use these packages directly. The
+server in `api` is being built: `engine/manager.py`, which runs several downloads for
+it, exists already. `engine` also decides which network fetches which piece, and
 writes the files; `scheduler` is still empty.
 
 ```mermaid
@@ -24,9 +25,9 @@ flowchart LR
 
 | Package | Job |
 | --- | --- |
-| `netif` | Find the usable networks and open sessions tied to one of them |
+| `netif` | Find and recognise the usable networks, and open sessions tied to one of them |
 | `probe` | Check what a server and a network support before downloading |
 | `engine` | Run downloads, hand out pieces and own all of their state |
 | `scheduler` | Data limits and deadline mode (milestone 7) |
-| `store` | Keep downloads, finished pieces and data usage in SQLite, in one thread |
+| `store` | Keep downloads, finished pieces, networks and data usage in SQLite, in one thread |
 | `api` | Serve the dashboard and its API on 127.0.0.1 |

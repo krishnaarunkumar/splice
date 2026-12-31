@@ -14,23 +14,27 @@ from downloader.engine.pieces import (
     SMALLEST_PIECE,
     Attempt,
     PieceBoard,
+    ShownPiece,
+    ShownState,
     choose_piece_size,
+    show_saved,
     split_file,
 )
+from downloader.store.models import UNKNOWN_NETWORK
 
 LIMITS = Limits(piece_failures=3, duplicate_after=0)
 
 
-def board(count: int = 1, *networks: str) -> PieceBoard:
+def board(count: int = 1, *networks: int) -> PieceBoard:
     return PieceBoard(split_file(count * 10, 10), LIMITS, lambda: set(networks))
 
 
-async def take(pieces: PieceBoard, network: str, speed: float = 0) -> Attempt:
+async def take(pieces: PieceBoard, network: int, speed: float = 0) -> Attempt:
     async with asyncio.timeout(1):
         return await pieces.next_attempt(network, speed)
 
 
-async def nothing_for(pieces: PieceBoard, network: str, speed: float = 0) -> bool:
+async def nothing_for(pieces: PieceBoard, network: int, speed: float = 0) -> bool:
     try:
         async with asyncio.timeout(0.25):
             await pieces.next_attempt(network, speed)
@@ -65,16 +69,16 @@ def test_pieces_cover_the_file_exactly(size: int) -> None:
 
 async def test_released_piece_can_be_taken_again() -> None:
     pieces = board()
-    attempt = await take(pieces, "a")
-    assert await nothing_for(pieces, "a")
+    attempt = await take(pieces, 1)
+    assert await nothing_for(pieces, 1)
     pieces.release(attempt)
-    assert (await take(pieces, "a")).piece == attempt.piece
+    assert (await take(pieces, 1)).piece == attempt.piece
 
 
 async def test_only_one_of_two_results_is_accepted() -> None:
     pieces = board()
-    slow = await take(pieces, "slow")
-    fast = await take(pieces, "fast", speed=1000)
+    slow = await take(pieces, 2)
+    fast = await take(pieces, 1, speed=1000)
     assert fast.piece == slow.piece
     assert pieces.claim(fast)
     assert slow.superseded
@@ -86,54 +90,54 @@ async def test_only_one_of_two_results_is_accepted() -> None:
     pieces.finish(fast.piece)
     assert pieces.finished.is_set()
     assert pieces.done_bytes == 10
-    assert await nothing_for(pieces, "slow")
+    assert await nothing_for(pieces, 2)
 
 
 async def test_unwritten_piece_goes_back_after_its_rival_left() -> None:
     pieces = board()
-    slow = await take(pieces, "slow")
-    fast = await take(pieces, "fast", speed=1000)
+    slow = await take(pieces, 2)
+    fast = await take(pieces, 1, speed=1000)
     assert pieces.claim(fast)
     pieces.release(fast)
     pieces.release(slow)
-    assert (await take(pieces, "slow")).piece == fast.piece
+    assert (await take(pieces, 2)).piece == fast.piece
     # It was put back once, not twice.
-    assert await nothing_for(pieces, "slow")
+    assert await nothing_for(pieces, 2)
 
 
 async def test_no_duplicate_on_the_same_or_a_slower_network() -> None:
     pieces = board()
-    attempt = await take(pieces, "a")
-    assert await nothing_for(pieces, "a", speed=1000)
+    attempt = await take(pieces, 1)
+    assert await nothing_for(pieces, 1, speed=1000)
     attempt.received = 9
-    assert await nothing_for(pieces, "b", speed=0.001)
+    assert await nothing_for(pieces, 2, speed=0.001)
 
 
 async def test_failed_piece_moves_to_another_working_network() -> None:
-    pieces = board(1, "a", "b")
-    attempt = await take(pieces, "a")
+    pieces = board(1, 1, 2)
+    attempt = await take(pieces, 1)
     pieces.avoid(attempt)
     pieces.release(attempt)
-    assert await nothing_for(pieces, "a")
-    assert (await take(pieces, "b")).network == "b"
+    assert await nothing_for(pieces, 1)
+    assert (await take(pieces, 2)).network == 2
 
 
 async def test_failed_piece_stays_when_no_other_network_works() -> None:
-    pieces = board(1, "a")
-    attempt = await take(pieces, "a")
+    pieces = board(1, 1)
+    attempt = await take(pieces, 1)
     pieces.avoid(attempt)
     pieces.release(attempt)
-    assert (await take(pieces, "a")).network == "a"
+    assert (await take(pieces, 1)).network == 1
 
 
 async def test_giving_up_needs_every_working_network() -> None:
-    pieces = board(1, "a", "b")
-    first = await take(pieces, "a")
+    pieces = board(1, 1, 2)
+    first = await take(pieces, 1)
     pieces.avoid(first)
     for _ in range(5):
         pieces.count_failure(first.piece)
     pieces.release(first)
-    second = await take(pieces, "b")
+    second = await take(pieces, 2)
     pieces.avoid(second)
     with pytest.raises(DownloadError, match="failed 6 times"):
         pieces.count_failure(second.piece)
@@ -141,11 +145,61 @@ async def test_giving_up_needs_every_working_network() -> None:
 
 async def test_cancelled_wait_loses_no_piece() -> None:
     pieces = board()
-    held = await take(pieces, "a")
-    waiting = asyncio.create_task(pieces.next_attempt("b", 0))
+    held = await take(pieces, 1)
+    waiting = asyncio.create_task(pieces.next_attempt(2, 0))
     await asyncio.sleep(0)
     pieces.release(held)
     waiting.cancel()
     with pytest.raises(asyncio.CancelledError):
         await waiting
-    assert (await take(pieces, "a")).piece == Piece(0, 0, 10)
+    assert (await take(pieces, 1)).piece == Piece(0, 0, 10)
+
+
+async def test_piece_map() -> None:
+    pieces = PieceBoard(
+        split_file(50, 10), LIMITS, lambda: {1, 2}, {0: 7, 1: UNKNOWN_NETWORK}
+    )
+    slow, taken = await take(pieces, 2), await take(pieces, 1)
+    fetching, saving = ShownState.FETCHING, ShownState.SAVING
+    done, waiting = ShownState.DONE, ShownPiece(ShownState.WAITING)
+    assert pieces.show() == [
+        ShownPiece(done, 7),
+        ShownPiece(done, UNKNOWN_NETWORK),
+        ShownPiece(fetching, 2),
+        ShownPiece(fetching, 1),
+        waiting,
+    ]
+    pieces.release(taken)
+    last = await take(pieces, 1)
+    assert last.piece.index == 4
+    fast = await take(pieces, 1)
+    assert fast.piece.index == 3
+    assert pieces.claim(fast)
+    pieces.written(fast)
+    assert pieces.show()[2:] == [
+        ShownPiece(fetching, 2),
+        ShownPiece(saving, 1),
+        ShownPiece(fetching, 1),
+    ]
+    pieces.finish(fast.piece)
+    pieces.release(slow)
+    assert pieces.show()[2:4] == [waiting, ShownPiece(done, 1)]
+
+
+async def test_piece_map_shows_who_won() -> None:
+    pieces = board()
+    slow = await take(pieces, 2)
+    fast = await take(pieces, 1, speed=1000)
+    # Both fetch it. The first one is shown until the other one delivers it.
+    assert pieces.show() == [ShownPiece(ShownState.FETCHING, 2)]
+    assert pieces.claim(fast)
+    pieces.release(slow)
+    assert pieces.show() == [ShownPiece(ShownState.SAVING, 1)]
+
+
+def test_piece_map_of_a_stopped_download() -> None:
+    assert show_saved(3, {1: 4}) == [
+        ShownPiece(ShownState.WAITING),
+        ShownPiece(ShownState.DONE, 4),
+        ShownPiece(ShownState.WAITING),
+    ]

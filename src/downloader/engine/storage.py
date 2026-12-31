@@ -13,7 +13,7 @@ from enum import Enum, auto
 from pathlib import Path
 
 from downloader.engine.local import Disk
-from downloader.engine.models import Checksum, DownloadError
+from downloader.engine.models import Checksum, DownloadError, ErrorCode
 from downloader.engine.tasks import finish_first
 from downloader.probe.headers import NAME_BYTES, shorten
 
@@ -27,9 +27,11 @@ CHECKSUM_LENGTHS = {"sha256": 64, "sha512": 128, "sha1": 40, "md5": 32}
 class StorageError(DownloadError):
     """The disk or the folder has a problem. No network can solve that."""
 
+    code = ErrorCode.STORAGE
+
 
 class ChecksumMismatchError(DownloadError):
-    pass
+    code = ErrorCode.WRONG_CHECKSUM
 
 
 @dataclass(frozen=True, slots=True)

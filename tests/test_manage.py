@@ -26,7 +26,7 @@ from downloader.engine.manage import (
 )
 from downloader.engine.models import DownloadRequest, FileVersion
 from downloader.engine.states import DownloadState
-from downloader.netif.models import NetworkType
+from downloader.netif.models import NetworkInterface, NetworkType
 from downloader.store.database import DATABASE_NAME, open_database
 from downloader.store.downloads import DownloadStore
 from downloader.store.models import DownloadRecord, PartRecord, Usage
@@ -57,14 +57,15 @@ async def _add(local: LocalSystem, folder: Path, *states: DownloadState) -> int:
         await store.set_part(
             number, PartRecord(path, inode, f"file{number}.bin", version, 100)
         )
+        wifi = NetworkInterface("wlan0", "10.0.0.5", None, NetworkType.WIFI)
+        network = await store.networks.remember(wifi)
         usage = Usage(
-            "wlan0",
-            NetworkType.WIFI,
+            network.id,
             date(2026, 12, 30),
             bytes_used=300,
             saved_bytes=200,
         )
-        await store.save_progress(number, [0, 1], [usage])
+        await store.save_progress(number, {0: network.id, 1: network.id}, [usage])
         for state in states:
             await store.change_state(
                 number, state, "It broke." if state is S.FAILED else None
@@ -356,7 +357,10 @@ def ids(local: LocalSystem) -> list[int]:
 def used(local: LocalSystem) -> dict[str, int]:
     async def read() -> dict[str, int]:
         async with open_database(local.state_folder / DATABASE_NAME) as database:
-            return await DownloadStore(database).used_on(date(2026, 12, 30))
+            store = DownloadStore(database)
+            names = await store.networks.all()
+            usage = await store.used_on(date(2026, 12, 30))
+            return {names[number].name: count for number, count in usage.items()}
 
     return asyncio.run(read())
 

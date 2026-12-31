@@ -4,11 +4,13 @@ import sqlite3
 from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
 
-from downloader.engine.models import DownloadError
+from downloader.engine.models import DownloadError, ErrorCode
 
 
 class StoreError(DownloadError):
     """The database cannot be used. The text never holds stored values."""
+
+    code = ErrorCode.DATABASE
 
 
 # Paths are BLOBs, because a Linux file name does not have to be valid text.
@@ -74,8 +76,75 @@ _SECOND = (
     """,
 )
 
+# Usage was counted by interface name, but every Wi-Fi is wlan0. Now each recognised
+# network has a number. What was counted before keeps its interface name.
+_OLD_USAGE = """
+    SELECT network, day, type FROM usage
+    UNION ALL SELECT network, day, type FROM removed_usage
+"""
+_THIRD = (
+    """
+    CREATE TABLE networks (
+        id INTEGER PRIMARY KEY,
+        key TEXT NOT NULL UNIQUE,
+        label TEXT NOT NULL,
+        recognised INTEGER NOT NULL,
+        name TEXT NOT NULL,
+        type TEXT NOT NULL,
+        daily_limit INTEGER
+    ) STRICT
+    """,
+    # With MAX(), SQLite takes the type from the row with the newest day.
+    f"""
+    INSERT INTO networks (key, label, recognised, name, type)
+    SELECT 'name:' || network, network, 0, network, type FROM (
+        SELECT network, type, MAX(day) FROM ({_OLD_USAGE}) GROUP BY network
+    ) ORDER BY network
+    """,
+    """
+    CREATE TABLE new_usage (
+        download_id INTEGER NOT NULL REFERENCES downloads (id) ON DELETE CASCADE,
+        network_id INTEGER NOT NULL REFERENCES networks (id),
+        day TEXT NOT NULL,
+        bytes_used INTEGER NOT NULL,
+        saved_bytes INTEGER NOT NULL,
+        check_bytes INTEGER NOT NULL,
+        pieces INTEGER NOT NULL,
+        seconds REAL NOT NULL,
+        PRIMARY KEY (download_id, network_id, day)
+    ) STRICT, WITHOUT ROWID
+    """,
+    """
+    INSERT INTO new_usage
+    SELECT download_id, networks.id, day, bytes_used, saved_bytes, check_bytes,
+           pieces, seconds
+    FROM usage JOIN networks ON key = 'name:' || network
+    """,
+    "DROP TABLE usage",
+    "ALTER TABLE new_usage RENAME TO usage",
+    "CREATE INDEX usage_by_day ON usage (day, network_id)",
+    """
+    CREATE TABLE new_removed_usage (
+        network_id INTEGER NOT NULL REFERENCES networks (id),
+        day TEXT NOT NULL,
+        bytes_used INTEGER NOT NULL,
+        PRIMARY KEY (network_id, day)
+    ) STRICT, WITHOUT ROWID
+    """,
+    """
+    INSERT INTO new_removed_usage
+    SELECT networks.id, day, bytes_used
+    FROM removed_usage JOIN networks ON key = 'name:' || network
+    """,
+    "DROP TABLE removed_usage",
+    "ALTER TABLE new_removed_usage RENAME TO removed_usage",
+    # NULL for the pieces that were saved before this change.
+    "ALTER TABLE pieces ADD COLUMN network_id INTEGER REFERENCES networks (id)",
+    "ALTER TABLE downloads ADD COLUMN error_code TEXT",
+)
+
 # Migration 1 is the first item. Add new ones at the end.
-MIGRATIONS: Sequence[Sequence[str]] = (_FIRST, _SECOND)
+MIGRATIONS: Sequence[Sequence[str]] = (_FIRST, _SECOND, _THIRD)
 
 
 @contextmanager

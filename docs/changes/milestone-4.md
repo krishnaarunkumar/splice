@@ -1,5 +1,9 @@
 # Milestone 4: pause, resume and verification
 
+> Milestone 5 moved the functions that do not print from `command.py`, `manage.py` and
+> `replace.py` to `engine/actions.py`. Data usage and pieces now belong to a numbered
+> network, not to an interface name. The tables below give the names of today.
+
 ## 1. Summary
 Splice now records every download in a SQLite database and keeps the unfinished
 `.part` file. A download can be paused, resumed, cancelled, retried and removed, also
@@ -99,7 +103,7 @@ not listed.
 | `DownloadStore.change_state` | New | Changes the state, if that is allowed | ID, state, error | `Download`, `continue_file`, `_pause` |
 | `DownloadStore.set_part` | New | Remembers a new `.part` file | ID, `PartRecord` | `_open_part` |
 | `DownloadStore.set_part_inode` | New | The user confirmed that it is the same file | ID, inode | `_reopen` |
-| `DownloadStore.replace_link` | New | Saves an accepted new link | ID, address, version | `replace.replace_link` |
+| `DownloadStore.replace_link` | New | Saves an accepted new link | ID, address, version | `actions.replace_link` |
 | `DownloadStore.set_networks` | New | Saves other chosen networks | ID, names or `None` | `_change_networks` |
 | `DownloadStore.cancel` | New | Forgets the file and pieces, keeps link and usage | ID | `_cancel` |
 | `DownloadStore.remove` | New | Deletes the download; adds its usage to `removed_usage` | ID | `_remove` |
@@ -107,8 +111,8 @@ not listed.
 | `DownloadStore.set_final_path` | New | Records the final name before the rename | ID, path or `None` | `_publish` |
 | `DownloadStore.complete` | New | Marks it as completed, removes the query string | ID | `_publish`, `_finish_without_network` |
 | `DownloadStore.save_progress` | New | Records pieces and usage in one transaction | ID, piece numbers, usage | `Checkpoint._save_now` |
-| `DownloadStore.completed_pieces` | New | The recorded pieces | ID → numbers | `_restore` |
-| `DownloadStore.saved_bytes` | New | Saved bytes of every download | none → bytes by ID | `_show_list`, `_find_old_file` |
+| `DownloadStore.completed_pieces` | New | The recorded pieces and their networks | ID → network by piece number | `_restore` |
+| `DownloadStore.saved_bytes` | New | Saved bytes of every download | none → bytes by ID | `_show_list`, `find_old_file` |
 | `DownloadStore.usage` | New | Usage of each network, all days together | ID → usage | `_restore` |
 | `SettingsStore`, `SettingsStore.get`, `SettingsStore.set` | New | Settings as names and texts | name → text; name, text | only tests, for now |
 
@@ -128,12 +132,12 @@ not listed.
 | --- | --- | --- | --- | --- |
 | `DownloadState` (enum) | New | The nine states | - | `store` and `engine` |
 | `InvalidStateChangeError` | New | A change that is not allowed | old, new | `check_change` |
-| `can_change` | New | Is the change allowed? | old, new → yes/no | `check_change`, `_stopped`, `_check_can_cancel` |
+| `can_change` | New | Is the change allowed? | old, new → yes/no | `check_change`, `_stopped`, `check_can_cancel` |
 | `check_change` | New | Raises if it is not | old, new | `change_state`, `DownloadStore.cancel` |
 | `local_today` | New | The user's calendar day | none → date | `_new_usage` |
 | `_Written`, `_Counted` (dataclasses) | New | Written but not synced; already recorded | - | `Checkpoint` |
 | `Checkpoint` | New | Records pieces and usage in a safe order | store, ID, part, disk, members, limits, function for saved pieces | `Download._checkpoint` |
-| `Checkpoint.add` | New | Takes a piece that was written | network, size, piece | `NetworkDownload._store`, `WholeDownload.run` |
+| `Checkpoint.add` | New | Takes a piece that was written | member, size, piece | `NetworkDownload._store`, `WholeDownload.run` |
 | `Checkpoint.running` | New | Saves during a block and once at its end | none | `_in_pieces`, `_in_one_go` |
 | `Checkpoint._save_regularly` | New | Saves after new pieces, or every 3 seconds | none | `running` |
 | `Checkpoint._save` | New | Lets a started save finish | none | `running`, `_save_regularly` |
@@ -153,10 +157,10 @@ not listed.
 | `Match` (enum) | New | Same ETag, same date, same size only, different | - | `compare` |
 | `compare` | New | Compares two versions | saved, found → `Match` | `choose_matching`, `accept_new_link` |
 | `choose_matching` | New | The networks that still offer the same file | existing, checks, checksum → checks, warning | `_still_the_same` |
-| `accept_new_link` | New | The rule for a new link | saved, checks, checksum → version, warning | `replace.replace_link` |
-| `was_moved` | New | Did a kill come just after the rename? | `PartRecord`, final path → yes/no | `_finish_without_network`, `_refuse_if_moved` |
-| `_part_to_continue` | New | Refuses downloads without anything to continue | record → `PartRecord` | `replace.replace_link` |
-| `replace_link` | New | Checks the new link and saves it if it fits | platform, local, ID, address | `run_replace_link` |
+| `accept_new_link` | New | The rule for a new link | saved, checks, checksum → version, warning | `actions.replace_link` |
+| `was_moved` | New | Did a kill come just after the rename? | `PartRecord`, final path → yes/no | `_finish_without_network`, `refuse_if_moved` |
+| `_part_to_continue` | New | Refuses downloads without anything to continue | record → `PartRecord` | `actions.replace_link` |
+| `replace_link` | New | Checks the new link and saves it if it fits | platform, store, ID, address | `replace._replace` |
 | `run_replace_link` | New | The `replace-link` command | the same → exit code | `cli.main` |
 
 ### `engine/local.py`, `engine/local_linux.py`
@@ -178,7 +182,7 @@ not listed.
 | `reopen_part_file` | New | Opens an earlier file if it is as we left it | path, name, size, inode → `PartFile` or `PartProblem` | `Existing.open` |
 | `_check_space` | New | Stops early if the disk is too full | folder, bytes | `create_part_file`, `reopen_part_file` |
 | `PartCheck` (enum) | New | Same, missing, replaced | - | `look_at_part` |
-| `look_at_part` | New | Is it still our file? | path, inode → `PartCheck` | `delete_part`, `_find_old_file` |
+| `look_at_part` | New | Is it still our file? | path, inode → `PartCheck` | `delete_part`, `find_old_file` |
 | `delete_part` | New | **The only place that deletes a `.part` file** | path, inode, agreed → `PartCheck` | `_cancel`, `_delete_old_part` |
 | `remove_placeholder` | New | Removes our empty file after a kill during the rename | path | `_publish`, `_delete_old_part`, `_cancel` |
 | `set_size` | New | Gives the file its size; replaces `cut_to` | part, size | `_in_pieces`, `WholeDownload._receive` |
@@ -193,10 +197,10 @@ Removed: `cut_to`, `publish`, `delete_unfinished_part` and `_abandon`.
 | Name | New/changed | What it does | Input → output | Called by |
 | --- | --- | --- | --- | --- |
 | `DownloadResult`, `Progress` | Changed | Verified, earlier bytes, http redirect; bytes read by the checksum | - | `Download` |
-| `only_networks`, `has_ranges` | Changed | Renamed from `_only` and `_has_ranges`, so `replace.py` can use them | as before | `_run`, `replace.replace_link`; `only_networks` also by `_in_pieces` |
+| `only_networks`, `has_ranges` | Changed | Renamed from `_only` and `_has_ranges`, so `replace.py` can use them | as before | `_run`, `actions.replace_link`; `only_networks` also by `_in_pieces` |
 | `is_downloadable` | New | Did the link check find a file? | report → yes/no | the same two |
 | `retry_text`, `failed_networks_text` | New | The lines about networks without an answer | `Retry` or report → text | the same two |
-| `_failure_text` | New | An error text that is sure to hold no address | error → text | `Download.run` |
+| `_explain` | New | An error text that is sure to hold no address, and its code | error → text, code | `Download.run` |
 | `Download` | Changed | Now also gets the record, the store, the disk and the options | - | `command._download` |
 | `Download.progress` | Changed | Also the bytes read by the checksum | none → `Progress` | `ProgressPrinter`, `_show_until_done` |
 | `Download.run` | Changed | Records paused or failed, whatever happens | none → `DownloadResult` | `_show_until_done` |
@@ -228,12 +232,12 @@ Removed: `cut_to`, `publish`, `delete_unfinished_part` and `_abandon`.
 | `ProgressPrinter._erase` | Changed | Starts at the first column, so `^C` leaves nothing behind | none | `tell`, `show` |
 | `_verdict` | New | "Verified" or "Complete, checksum not provided" | result → text | `_summary` |
 | `_summary` | Changed | Also the bytes that were already there | result, seconds → text | `_show_until_done` |
-| `open_store` | New | Opens the database, corrects killed downloads | local → `DownloadStore` | every command with a database |
-| `hold_or_refuse` | New | The lock, or a clear error | local, ID | the commands that change a download |
+| `open_store` (in `actions.py`) | New | Opens the database, corrects killed downloads | local → `DownloadStore` | every command with a database |
+| `hold_or_refuse` (in `actions.py`) | New | The lock, or a clear error | local, ID | the commands that change a download |
 | `get_file` | Changed | Records the download, then runs it | platform, local, request | `run_get` |
 | `continue_file` | New | Checks the state, then runs an old download | platform, local, ID, options, retry, networks | `run_continue` |
-| `_change_networks` | New | Refuses a wrong name before anything changes | platform, store, ID, names | `continue_file` |
-| `check_can_continue` | New | `resume` or `retry`: names the right one | ID, state, retry | `continue_file`, `_before_restart` |
+| `_change_networks` (in `actions.py`) | New | Refuses a wrong name before anything changes | platform, store, ID, names | `queue_again` |
+| `check_can_continue` (in `actions.py`) | New | `resume` or `retry`: names the right one | ID, state, retry | `queue_again`, `_before_restart` |
 | `_download` | New | Runs a `Download`; says what is kept and what to do next | platform, local, store, record, options | `get_file`, `continue_file` |
 | `_next_step` | New | The next command for the user | record, error → text or `None` | `_download` |
 | `_show_until_done` | New | Runs the download and the display together | download, printer | `_download` |
@@ -246,15 +250,15 @@ Removed: `cut_to`, `publish`, `delete_unfinished_part` and `_abandon`.
 | --- | --- | --- | --- | --- |
 | `ask_user` | New | Asks; only a clear yes counts | question → yes/no | `run_cancel`, `run_continue`, `run_remove_finished` |
 | `_place`, `_amount`, `format_list`, `_show_list`, `run_list` | New | The `list` command | local → exit code | each other; `run_list` by `cli.main` |
-| `_OldFile` (dataclass), `_OldFile.question` | New | The file that would be deleted, and the question | - | `_user_agrees` |
-| `_find_old_file` | New | Looks at that file | store, record → `_OldFile` | `_before_cancel`, `_before_restart` |
+| `OldFile` (dataclass, in `actions.py`), `_question` | New | The file that would be deleted, and the question | - | `_user_agrees` |
+| `find_old_file` (in `actions.py`) | New | Looks at that file | store, record → `OldFile` or `None` | `_before_cancel`, `_before_restart` |
 | `_user_agrees` | New | Asks, unless there is no file or `--yes` was given | file, yes, ask → yes/no | `run_cancel`, `run_continue` |
-| `_before_cancel`, `_check_can_cancel` | New | Check before asking | local, ID → `_OldFile` or `None`; record | `run_cancel`, `_cancel` |
-| `_refuse_if_moved` | New | Never deletes a file that is already complete | record | `_before_cancel`, `_before_restart`, `_cancel` |
+| `_before_cancel`, `check_can_cancel` (in `actions.py`) | New | Check before asking | local, ID → `OldFile` or `None`; record | `run_cancel`; `_before_cancel`, `actions.cancel` |
+| `refuse_if_moved` (in `actions.py`) | New | Never deletes a file that is already complete | record | `check_can_cancel`, `_before_restart` |
 | `_cancel`, `run_cancel` | New | Delete the file, then the record of it | local, ID → exit code | `cli.main` |
-| `_before_restart` | New | The same check for `--restart` | local, ID, retry → `_OldFile` or `None` | `run_continue` |
+| `_before_restart` | New | The same check for `--restart` | local, ID, retry → `OldFile` or `None` | `run_continue` |
 | `run_continue` | New | The `resume` and `retry` commands | platform, local, ID, options → exit code | `cli.main` |
-| `_check_can_remove` | New | Refuses if there is still a `.part` file | record | `_remove` |
+| `actions.remove` | New | Refuses if there is still a `.part` file, else forgets the download | store, ID → record | `_remove` |
 | `_about_the_file` | New | Says that the downloaded file is kept | record, exists → text | `_remove` |
 | `_remove`, `_remove_one`, `run_remove` | New | `remove ID`: takes a download off the list | local, ID → exit code | `cli.main`; `_remove` also by `_remove_all` |
 | `_finished`, `_count_question`, `_remove_all`, `run_remove_finished` | New | `remove --finished`: lists, asks, removes only those it asked about | local, yes, ask → exit code | `cli.main` |
@@ -285,17 +289,17 @@ Removed: `cut_to`, `publish`, `delete_unfinished_part` and `_abandon`.
 | `CheckLimits` (dataclass) | New | Times and tries of a link check | - | `Limits`, `check_link` |
 | `Retry` (dataclass), `Retry.note` | New | A network will ask again, and why | - | `check_network` |
 | `Reply`, `NetworkCheck`, `Trace` | Changed | Remember http redirects, tries, and networks left behind | - | as before |
-| `LinkReport.downgraded` (property) | New | Did any network leave https? | none → yes/no | `judge`, `_run`, `replace.replace_link` |
+| `LinkReport.downgraded` (property) | New | Did any network leave https? | none → yes/no | `judge`, `_run`, `actions.replace_link` |
 | `_ignore` | New | The default if nobody wants to know about retries | `Retry` | `check_network` |
 | `_ask_once` | New | One try, with a new session | platform, interface, trace, limits → `Reply` | `check_network` |
 | `check_network` | Changed | Up to three tries within one time limit | platform, interface, address, limits, function → `NetworkCheck` | `check_link`, `Supervisor._serve` |
 | `_stop_waiting_after`, `_left_behind` | New | Go on without slow networks | seconds, tasks; interface → `NetworkCheck` | `check_link` |
-| `check_link` | Changed | Takes limits and a function for retries | platform, address → `LinkReport` | `run_check`, `_run`, `replace.replace_link` |
+| `check_link` | Changed | Takes limits and a function for retries | platform, address → `LinkReport` | `run_check`, `_run`, `actions.replace_link` |
 | `is_downgrade` | New | From https to http? | two addresses → yes/no | `_follow` |
 | `_DroppedError`, `_ask_only_once` | New | Stop the hidden repeat of aiohttp | request, handler → response | `_follow` |
 | `_follow`, `failure` | Changed | Remember an http redirect | as before | `_request`; also `checker.py` |
 | `request_link`, `_request` | Changed, new | Split: `_request` explains errors, `request_link` adds the http redirect | session, trace → `Reply` | as before; `request_link` |
-| `downgrade_warning` | New | The warning about http | has checksum → text | `format_report`, `_warn_of_downgrade`, `replace.replace_link` |
+| `downgrade_warning` | New | The warning about http | has checksum → text | `format_report`, `_warn_of_downgrade`, `actions.replace_link` |
 | `tries_text`, `failed_networks` | New | "(tried 3 times)"; the reason for each network | check; report → text | `_network_lines`, `failed_networks_text` |
 | `judge`, `_judge` | Changed, new | `_judge` decides, `judge` adds the advice about http | address, checks → `LinkReport` | `check_link`; `judge` |
 | `_network_lines`, `format_report`, `run_check` | Changed | Show tries and the http warning | as before | as before |
@@ -353,10 +357,10 @@ Removed: `cut_to`, `publish`, `delete_unfinished_part` and `_abandon`.
 4. `_in_pieces` gives the finished pieces to `PieceBoard`, so only the others are
    fetched.
 
-**Replace a link:** `run_replace_link` → `replace_link` → `check_link` →
+**Replace a link:** `run_replace_link` → `_replace` → `replace_link` → `check_link` →
 `accept_new_link` → `DownloadStore.replace_link`. The file and the state do not change.
 
-**Remove:** `run_remove` → `_remove` → `_check_can_remove` → `DownloadStore.remove`, which
+**Remove:** `run_remove` → `_remove` → `actions.remove` → `DownloadStore.remove`, which
 moves the usage and deletes the rest in one transaction.
 
 ## 5. Decisions

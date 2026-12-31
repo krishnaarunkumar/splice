@@ -110,8 +110,8 @@ Everything is new, except where the table for `cli.py` says "Changed".
 | `_has_phone_interface` | New | Looks for ADB, MTP or PTP | folder → yes/no | `_weigh_usb_signs` |
 | `_is_phone_interface` | New | Checks one USB interface | folder → yes/no | `_has_phone_interface` |
 | `_has_made_up_mac` | New | Is the MAC address not from a factory? | folder → yes/no | `_weigh_usb_signs` |
-| `_link_name` | New | Name that a link points to | path → text | `detect_type`, `_detect_usb_type` |
-| `_read` | New | Reads a file, or gives "" if it is gone | path → text | the three checks above |
+| `link_name` (until milestone 5 `_link_name`) | New | Name that a link points to | path → text | `detect_type`, `_detect_usb_type` |
+| `read_text` (until milestone 5 `_read`) | New | Reads a file, or gives "" if it is gone | path → text | the three checks above |
 
 ### `source_linux.py`
 | Name | New/changed | What it does | Input → output | Called by |

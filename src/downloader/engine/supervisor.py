@@ -5,7 +5,7 @@ import time
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 
 from downloader.engine.address import AddressBook
-from downloader.engine.member import Member, NetworkStatus
+from downloader.engine.member import Member, Members, NetworkStatus
 from downloader.engine.models import DownloadError, FileVersion
 from downloader.engine.network import NetworkDownload, PieceJob
 from downloader.engine.reply import parse_retry_after
@@ -23,8 +23,8 @@ class Supervisor:
         url: str,
         expected: FileVersion,
         job: PieceJob,
-        members: dict[str, Member],
-        first_replies: Mapping[str, Reply],
+        members: Members,
+        first_replies: Mapping[NetworkInterface, Reply],
         set_waiting: Callable[[bool], Awaitable[None]],
         on_downgrade: Callable[[], None],
     ) -> None:
@@ -38,8 +38,9 @@ class Supervisor:
         # Told whether the download has to wait for a network.
         self._set_waiting = set_waiting
         self._on_downgrade = on_downgrade
-        self._connected: dict[str, NetworkInterface] = {}
-        self._tasks: dict[str, asyncio.Task[None]] = {}
+        # By interface name, because each interface has one network at a time.
+        self._connected: dict[str, tuple[NetworkInterface, Member]] = {}
+        self._tasks: dict[Member, asyncio.Task[None]] = {}
         self._last_joined = time.monotonic()
 
     async def run(self) -> None:
@@ -57,34 +58,35 @@ class Supervisor:
                 found = await self._platform.network_source.list_interfaces()
             except SystemCommandError:
                 # Running downloads do not need the list. Look again next time.
-                found = list(self._connected.values())
-            self._apply(found, group)
+                found = [interface for interface, _ in self._connected.values()]
+            await self._apply(found, group)
             self._stop_if_hopeless()
             await self._report_waiting()
             await asyncio.sleep(self._job.limits.poll_seconds)
 
-    def _apply(
+    async def _apply(
         self, found: Sequence[NetworkInterface], group: asyncio.TaskGroup
     ) -> None:
-        changes = find_changes(self._connected, found)
+        """Only _watch() calls this, so nothing else changes the networks meanwhile."""
+        known = {name: interface for name, (interface, _) in self._connected.items()}
+        changes = find_changes(known, found)
         for interface in changes.removed:
-            del self._connected[interface.name]
-            self._tasks[interface.name].cancel()
-            member = self._members[interface.name]
+            _, member = self._connected.pop(interface.name)
+            self._tasks[member].cancel()
             member.leave()
             member.status, member.note = NetworkStatus.DISCONNECTED, None
         for interface in changes.added:
-            name = interface.name
-            self._connected[name] = interface
-            member = self._members.setdefault(name, Member(name, interface.type))
+            taken = [member for _, member in self._connected.values()]
+            member = await self._members.find(interface, taken)
+            self._connected[interface.name] = interface, member
             member.refused = False
             member.status, member.note = NetworkStatus.CHECKING, None
-            self._tasks[name] = group.create_task(
+            self._tasks[member] = group.create_task(
                 self._serve(
                     interface,
                     member,
-                    self._first_replies.pop(name, None),
-                    self._tasks.get(name),
+                    self._first_replies.pop(interface, None),
+                    self._tasks.get(member),
                 )
             )
 
@@ -97,7 +99,8 @@ class Supervisor:
     ) -> None:
         """Keep one connected network busy, and try again after it had to stop."""
         if previous is not None:
-            # The same network with a new address. Let its old workers end first.
+            # The same network with a new address or on another port. Let its old
+            # workers end first.
             await asyncio.wait({previous})
         limits = self._job.limits
         while True:
@@ -159,7 +162,7 @@ class Supervisor:
     async def _report_waiting(self) -> None:
         if not self._connected:
             await self._set_waiting(True)
-        elif any(self._members[name].joined for name in self._connected):
+        elif any(member.joined for _, member in self._connected.values()):
             await self._set_waiting(False)
 
     def _stop_if_hopeless(self) -> None:
@@ -168,7 +171,7 @@ class Supervisor:
             # Waiting for a cable or a phone costs nothing, so there is no limit.
             self._last_joined = now
             return
-        connected = [self._members[name] for name in self._connected]
+        connected = [member for _, member in self._connected.values()]
         # A server that asked us to wait is not a lost network.
         if any(member.joined or member.is_paused() for member in connected):
             self._last_joined = now

@@ -9,7 +9,7 @@ import aiohttp
 from downloader.engine.address import NetworkRefusedError
 from downloader.engine.checkpoint import Checkpoint
 from downloader.engine.fetch import BodyReader, explained_errors, open_reply
-from downloader.engine.member import Member, NetworkStatus, backoff
+from downloader.engine.member import Member, Members, NetworkStatus, backoff
 from downloader.engine.models import DownloadError, FileVersion, Limits
 from downloader.engine.reply import (
     FailureKind,
@@ -22,13 +22,19 @@ from downloader.engine.tasks import finish_first
 from downloader.netif.models import NetworkInterface
 from downloader.netif.session import open_session
 from downloader.netif.source import Platform, SystemCommandError
+from downloader.probe.checker import check_network
 from downloader.probe.headers import looks_like_html_file
 from downloader.probe.models import NetworkCheck, Outcome
 from downloader.probe.request import Trace, request_link
+from downloader.probe.verdict import USABLE
 
 # Collected before each write, so that a fast download needs fewer threads.
 _WRITE_SIZE = 1024 * 1024
 _REFUSED = {Outcome.ACCESS_DENIED, Outcome.NOT_FOUND, Outcome.WEB_PAGE}
+
+
+class _OtherNetworkError(Exception):
+    """The interface is now connected to another Wi-Fi, so this one has left."""
 
 
 class WholeDownload:
@@ -39,7 +45,8 @@ class WholeDownload:
         platform: Platform,
         url: str,
         checks: Sequence[NetworkCheck],
-        members: dict[str, Member],
+        expected: FileVersion,
+        members: Members,
         part: PartFile,
         checkpoint: Checkpoint,
         limits: Limits,
@@ -47,7 +54,11 @@ class WholeDownload:
     ) -> None:
         self._platform = platform
         self._url = url
-        self._checks = checks
+        self._waiting = list(checks)
+        # Networks that had their turn. Each gets only one.
+        self._used: set[str] = set()
+        # What the first network was offered. Later networks must offer the same.
+        self._expected = expected
         self._members = members
         self._part = part
         self._checkpoint = checkpoint
@@ -58,18 +69,22 @@ class WholeDownload:
     async def run(self) -> None:
         """Networks are tried in order. Linux lists the preferred one first."""
         reason = "The network was disconnected"
-        for check in self._checks:
-            member = self._members[check.interface_name]
+        while check := await self._next_network():
+            self._used.add(check.interface.identity.key)
+            member = await self._members.find(check.interface)
             member.status = NetworkStatus.DOWNLOADING
             member.join()
             try:
                 await self._use_network(check, member)
                 # The whole file counts as one piece.
-                self._checkpoint.add(member.name, self.done_bytes)
+                self._checkpoint.add(member, self.done_bytes)
                 return
             except NetworkRefusedError as error:
                 reason = str(error)
                 member.refuse(reason)
+            except _OtherNetworkError:
+                member.status = NetworkStatus.DISCONNECTED
+                member.note = None
             except RequestFailedError as error:
                 reason = error.message
                 member.status, member.note = NetworkStatus.STOPPED, reason
@@ -77,12 +92,39 @@ class WholeDownload:
                 member.leave()
         raise DownloadError(f"The download failed on every network. {reason}.")
 
+    async def _next_network(self) -> NetworkCheck | None:
+        """After those of the link check, networks that were connected later."""
+        if self._waiting:
+            return self._waiting.pop(0)
+        for interface in await self._list_interfaces():
+            if interface.identity.key in self._used:
+                continue
+            check = await check_network(
+                self._platform, interface, self._url, self._limits.link_check
+            )
+            if check.reply.downgraded:
+                self._on_downgrade()
+            if check.reply.outcome in USABLE and self._is_same_file(check):
+                return check
+            self._used.add(interface.identity.key)
+        return None
+
+    def _is_same_file(self, check: NetworkCheck) -> bool:
+        file = check.reply.file
+        return file is None or not self._expected.difference(FileVersion.of(file))
+
+    async def _list_interfaces(self) -> list[NetworkInterface]:
+        try:
+            return await self._platform.network_source.list_interfaces()
+        except SystemCommandError:
+            return []
+
     async def _use_network(self, check: NetworkCheck, member: Member) -> None:
         file = check.reply.file
         expected = FileVersion.of(file) if file else FileVersion(None, None, None)
         url: str | None = check.reply.final_url
         for failures in range(1, self._limits.network_failures + 1):
-            interface = await self._find(member.name)
+            interface = await self._find(check.interface)
             try:
                 with explained_errors():
                     await self._try_once(interface, member, url, expected)
@@ -96,13 +138,14 @@ class WholeDownload:
             # The address may have been temporary, so follow the link again.
             url = None
 
-    async def _find(self, name: str) -> NetworkInterface:
-        try:
-            for interface in await self._platform.network_source.list_interfaces():
-                if interface.name == name:
-                    return interface
-        except SystemCommandError:
-            pass
+    async def _find(self, wanted: NetworkInterface) -> NetworkInterface:
+        """The same network, perhaps with a new address or another name."""
+        found = await self._list_interfaces()
+        for interface in found:
+            if interface.identity == wanted.identity:
+                return interface
+        if any(interface.name == wanted.name for interface in found):
+            raise _OtherNetworkError
         raise RequestFailedError(
             FailureKind.NO_CONNECTION, "The network was disconnected"
         )

@@ -4,9 +4,9 @@ from dataclasses import dataclass
 from datetime import date
 from pathlib import Path
 
-from downloader.engine.models import DownloadRequest, FileVersion
+from downloader.engine.models import DownloadRequest, ErrorCode, FileVersion
 from downloader.engine.states import DownloadState
-from downloader.netif.models import NetworkType
+from downloader.netif.models import NetworkIdentity, NetworkType
 
 
 @dataclass(frozen=True, slots=True)
@@ -34,14 +34,33 @@ class DownloadRecord:
     part: PartRecord | None
     # The name of the finished file. Set just before the part file is renamed.
     final_path: Path | None = None
+    # None for errors that were recorded before there were codes.
+    error_code: ErrorCode | None = None
+
+
+# In place of a network's number, for pieces saved before networks were recorded.
+UNKNOWN_NETWORK = 0
+
+
+@dataclass(frozen=True, slots=True)
+class NetworkRecord:
+    """A phone, Wi-Fi or adapter that was used at least once."""
+
+    id: int
+    identity: NetworkIdentity
+    # Its interface when it was last seen.
+    name: str
+    type: NetworkType
+    # Saved, but nothing stops at this limit before milestone 7.
+    daily_limit: int | None = None
 
 
 @dataclass(frozen=True, slots=True)
 class Usage:
     """What one network did for one download on one day, or an addition to that."""
 
-    network: str
-    type: NetworkType
+    # The number of its NetworkRecord.
+    network: int
     # The local date, because data limits follow the user's calendar.
     day: date
     bytes_used: int = 0

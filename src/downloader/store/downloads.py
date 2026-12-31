@@ -3,24 +3,29 @@
 import json
 import os
 import sqlite3
-from collections.abc import Collection, Sequence
+from collections.abc import Mapping, Sequence
 from datetime import UTC, date, datetime
 from pathlib import Path
 from urllib.parse import urlsplit
 
-from downloader.engine.models import Checksum, DownloadRequest, FileVersion
+from downloader.engine.models import Checksum, DownloadRequest, ErrorCode, FileVersion
 from downloader.engine.states import DownloadState, check_change
-from downloader.netif.models import NetworkType
 from downloader.store.database import Database
 from downloader.store.migrations import StoreError, transaction
-from downloader.store.models import DownloadRecord, PartRecord, Usage
+from downloader.store.models import (
+    UNKNOWN_NETWORK,
+    DownloadRecord,
+    PartRecord,
+    Usage,
+)
+from downloader.store.networks import NetworkStore
+from downloader.store.settings import SettingsStore
 
 _ADD_USAGE = """
-    INSERT INTO usage (download_id, network, day, type, bytes_used, saved_bytes,
+    INSERT INTO usage (download_id, network_id, day, bytes_used, saved_bytes,
                        check_bytes, pieces, seconds)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?)
     ON CONFLICT DO UPDATE SET
-        type = excluded.type,
         bytes_used = bytes_used + excluded.bytes_used,
         saved_bytes = saved_bytes + excluded.saved_bytes,
         check_bytes = check_bytes + excluded.check_bytes,
@@ -71,6 +76,7 @@ def _record(row: sqlite3.Row) -> DownloadRecord:
         _request(row),
         _part(row),
         None if row["final_path"] is None else _path(row["final_path"]),
+        None if row["error_code"] is None else ErrorCode(row["error_code"]),
     )
 
 
@@ -84,7 +90,9 @@ def _find(connection: sqlite3.Connection, download_id: int) -> DownloadRecord:
         "SELECT * FROM downloads WHERE id = ?", (download_id,)
     ).fetchone()
     if row is None:
-        raise StoreError(f"There is no download with the ID {download_id}.")
+        raise StoreError(
+            f"There is no download with the ID {download_id}.", ErrorCode.NOT_FOUND
+        )
     return _record(row)
 
 
@@ -100,6 +108,8 @@ def _forget_pieces(connection: sqlite3.Connection, download_id: int) -> None:
 class DownloadStore:
     def __init__(self, database: Database) -> None:
         self._database = database
+        self.networks = NetworkStore(database)
+        self.settings = SettingsStore(database)
 
     async def add(self, request: DownloadRequest) -> DownloadRecord:
         checksum = request.checksum
@@ -142,7 +152,11 @@ class DownloadStore:
         return await self._database.run(work)
 
     async def change_state(
-        self, download_id: int, new: DownloadState, error: str | None = None
+        self,
+        download_id: int,
+        new: DownloadState,
+        error: str | None = None,
+        code: ErrorCode | None = None,
     ) -> None:
         """Refuse a change that makes no sense, whatever the caller believed."""
 
@@ -150,8 +164,9 @@ class DownloadStore:
             with transaction(connection):
                 check_change(_find(connection, download_id).state, new)
                 connection.execute(
-                    "UPDATE downloads SET state = ?, error = ? WHERE id = ?",
-                    (new.value, error, download_id),
+                    "UPDATE downloads SET state = ?, error = ?, error_code = ?"
+                    " WHERE id = ?",
+                    (new.value, error, code.value if code else None, download_id),
                 )
 
         await self._database.run(work)
@@ -234,7 +249,8 @@ class DownloadStore:
                 state = _find(connection, download_id).state
                 check_change(state, DownloadState.CANCELLED)
                 connection.execute(
-                    "UPDATE downloads SET state = ?, error = NULL, size = NULL,"
+                    "UPDATE downloads SET state = ?, error = NULL, error_code = NULL,"
+                    " size = NULL,"
                     " etag = NULL, last_modified = NULL, piece_size = NULL,"
                     " wanted_name = NULL, part_path = NULL, part_inode = NULL,"
                     " final_path = NULL WHERE id = ?",
@@ -254,10 +270,10 @@ class DownloadStore:
             with transaction(connection):
                 _find(connection, download_id)
                 connection.execute(
-                    "INSERT INTO removed_usage (network, day, type, bytes_used)"
-                    " SELECT network, day, type, bytes_used FROM usage"
+                    "INSERT INTO removed_usage (network_id, day, bytes_used)"
+                    " SELECT network_id, day, bytes_used FROM usage"
                     " WHERE download_id = ?"
-                    " ON CONFLICT DO UPDATE SET type = excluded.type,"
+                    " ON CONFLICT DO UPDATE SET"
                     " bytes_used = bytes_used + excluded.bytes_used",
                     (download_id,),
                 )
@@ -266,18 +282,18 @@ class DownloadStore:
 
         await self._database.run(work)
 
-    async def used_on(self, day: date) -> dict[str, int]:
+    async def used_on(self, day: date) -> dict[int, int]:
         """All bytes of each network on one day, also of removed downloads."""
 
-        def work(connection: sqlite3.Connection) -> dict[str, int]:
+        def work(connection: sqlite3.Connection) -> dict[int, int]:
             rows = connection.execute(
-                "SELECT network, SUM(bytes_used) AS used FROM ("
-                " SELECT network, day, bytes_used FROM usage"
-                " UNION ALL SELECT network, day, bytes_used FROM removed_usage"
-                ") WHERE day = ? GROUP BY network",
+                "SELECT network_id, SUM(bytes_used) AS used FROM ("
+                " SELECT network_id, day, bytes_used FROM usage"
+                " UNION ALL SELECT network_id, day, bytes_used FROM removed_usage"
+                ") WHERE day = ? GROUP BY network_id",
                 (day.isoformat(),),
             )
-            return {row["network"]: row["used"] for row in rows}
+            return {row["network_id"]: row["used"] for row in rows}
 
         return await self._database.run(work)
 
@@ -299,8 +315,8 @@ class DownloadStore:
                 record = _find(connection, download_id)
                 check_change(record.state, DownloadState.COMPLETED)
                 connection.execute(
-                    "UPDATE downloads SET state = ?, error = NULL, url = ?"
-                    " WHERE id = ?",
+                    "UPDATE downloads SET state = ?, error = NULL, error_code = NULL,"
+                    " url = ? WHERE id = ?",
                     (
                         DownloadState.COMPLETED.value,
                         _without_query(record.request.url),
@@ -311,20 +327,21 @@ class DownloadStore:
         await self._database.run(work)
 
     async def save_progress(
-        self, download_id: int, pieces: Collection[int], usage: Sequence[Usage]
+        self, download_id: int, pieces: Mapping[int, int], usage: Sequence[Usage]
     ) -> None:
         """Add pieces that are safely on disk, and usage since the last save.
+
+        `pieces` says for each piece number which network fetched it.
 
         Both go in one transaction, so a kill cannot separate them. A piece that is
         recorded twice is an error, not something to ignore.
         """
-        piece_rows = [(download_id, index) for index in pieces]
+        piece_rows = [(download_id, *item) for item in pieces.items()]
         usage_rows = [
             (
                 download_id,
                 item.network,
                 item.day.isoformat(),
-                item.type.value,
                 item.bytes_used,
                 item.saved_bytes,
                 item.check_bytes,
@@ -336,17 +353,26 @@ class DownloadStore:
 
         def work(connection: sqlite3.Connection) -> None:
             with transaction(connection):
-                connection.executemany("INSERT INTO pieces VALUES (?, ?)", piece_rows)
+                connection.executemany(
+                    "INSERT INTO pieces (download_id, piece_index, network_id)"
+                    " VALUES (?, ?, ?)",
+                    piece_rows,
+                )
                 connection.executemany(_ADD_USAGE, usage_rows)
 
         await self._database.run(work)
 
-    async def completed_pieces(self, download_id: int) -> set[int]:
-        def work(connection: sqlite3.Connection) -> set[int]:
+    async def completed_pieces(self, download_id: int) -> dict[int, int]:
+        """Each recorded piece, and the number of the network that fetched it."""
+
+        def work(connection: sqlite3.Connection) -> dict[int, int]:
             rows = connection.execute(
-                "SELECT piece_index FROM pieces WHERE download_id = ?", (download_id,)
+                "SELECT piece_index, network_id FROM pieces WHERE download_id = ?",
+                (download_id,),
             )
-            return {row["piece_index"] for row in rows}
+            return {
+                row["piece_index"]: row["network_id"] or UNKNOWN_NETWORK for row in rows
+            }
 
         return await self._database.run(work)
 
@@ -365,13 +391,12 @@ class DownloadStore:
     async def usage(self, download_id: int) -> list[Usage]:
         def work(connection: sqlite3.Connection) -> list[Usage]:
             rows = connection.execute(
-                "SELECT * FROM usage WHERE download_id = ? ORDER BY day, network",
+                "SELECT * FROM usage WHERE download_id = ? ORDER BY day, network_id",
                 (download_id,),
             )
             return [
                 Usage(
-                    row["network"],
-                    NetworkType(row["type"]),
+                    row["network_id"],
                     date.fromisoformat(row["day"]),
                     row["bytes_used"],
                     row["saved_bytes"],

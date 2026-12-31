@@ -84,10 +84,10 @@ def used_bytes(database: Path) -> dict[str, int]:
     with closing(sqlite3.connect(f"file:{database}?mode=ro", uri=True)) as opened:
         return dict(
             opened.execute(
-                "SELECT network, SUM(bytes_used) FROM ("
-                "SELECT network, bytes_used FROM usage"
-                " UNION ALL SELECT network, bytes_used FROM removed_usage"
-                ") GROUP BY network"
+                "SELECT name, SUM(bytes_used) FROM ("
+                "SELECT network_id, bytes_used FROM usage"
+                " UNION ALL SELECT network_id, bytes_used FROM removed_usage"
+                ") JOIN networks ON id = network_id GROUP BY name"
             ).fetchall()
         )
 

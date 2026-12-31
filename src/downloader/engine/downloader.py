@@ -1,22 +1,28 @@
 """One download from the link to the finished file."""
 
 import asyncio
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from contextlib import AbstractAsyncContextManager, suppress
 from dataclasses import dataclass, replace
 from pathlib import Path
 
 from downloader.engine.checkpoint import Checkpoint
 from downloader.engine.local import Disk
-from downloader.engine.member import Member, NetworkStatus
+from downloader.engine.member import Member, Members, NetworkStatus
 from downloader.engine.models import (
     DownloadError,
+    ErrorCode,
     FileVersion,
     Limits,
     Piece,
 )
 from downloader.engine.network import PieceJob
-from downloader.engine.pieces import PieceBoard, choose_piece_size, split_file
+from downloader.engine.pieces import (
+    PieceBoard,
+    ShownPiece,
+    choose_piece_size,
+    split_file,
+)
 from downloader.engine.resume import (
     Existing,
     ResumeOptions,
@@ -67,6 +73,8 @@ from downloader.store.models import DownloadRecord, PartRecord
 class LinkRefusedError(DownloadError):
     """The link check found no file to download."""
 
+    code = ErrorCode.LINK_REFUSED
+
     def __init__(self, report: LinkReport) -> None:
         super().__init__(f"{report.explanation} {report.next_step}")
 
@@ -86,6 +94,10 @@ class DownloadResult:
 
 @dataclass(frozen=True, slots=True)
 class NetworkProgress:
+    # The number and the readable name of the phone, Wi-Fi or adapter.
+    id: int
+    label: str
+    # Its interface, such as wlan0.
     name: str
     type: str
     status: NetworkStatus
@@ -106,6 +118,43 @@ class Progress:
     networks: tuple[NetworkProgress, ...]
     # How much the checksum has read. None if it is not running.
     verified_bytes: int | None = None
+
+
+def progress_of(member: Member) -> NetworkProgress:
+    stats, network = member.stats, member.network
+    return NetworkProgress(
+        network.id,
+        network.identity.label,
+        network.name,
+        network.type,
+        member.status,
+        member.note,
+        stats.speed.read(),
+        stats.bytes_used,
+        stats.pieces,
+        stats.saved_bytes,
+        stats.extra_bytes,
+        member.average_speed(),
+    )
+
+
+async def restore_members(store: DownloadStore, record: DownloadRecord) -> Members:
+    """The networks of all earlier runs, with what each one did."""
+    members = Members(store.networks.remember)
+    networks = await store.networks.all()
+    for usage in await store.usage(record.id):
+        members.restore(networks[usage.network], usage)
+    return members
+
+
+async def saved_progress(store: DownloadStore, record: DownloadRecord) -> Progress:
+    """The progress of a download that is not running here."""
+    members = (await restore_members(store, record)).all
+    return Progress(
+        sum(member.stats.saved_bytes for member in members),
+        record.part.version.size if record.part else None,
+        tuple(progress_of(member) for member in members),
+    )
 
 
 class ChosenNetworks:
@@ -144,11 +193,13 @@ def failed_networks_text(report: LinkReport) -> str:
     return "\n".join(["These networks did not work:", *failed]) if failed else ""
 
 
-def _failure_text(error: Exception) -> str:
+def _explain(error: Exception) -> tuple[str, ErrorCode]:
     """Only our own errors are sure to hold no address."""
-    if isinstance(error, DownloadError | SystemCommandError | UnsupportedKernelError):
-        return str(error)
-    return f"Unexpected error: {type(error).__name__}"
+    if isinstance(error, DownloadError):
+        return str(error), error.code
+    if isinstance(error, SystemCommandError | UnsupportedKernelError):
+        return str(error), ErrorCode.SYSTEM
+    return f"Unexpected error: {type(error).__name__}", ErrorCode.UNEXPECTED
 
 
 class Download:
@@ -178,7 +229,8 @@ class Download:
         self._disk = disk
         self._limits = limits or Limits()
         self._tell = tell
-        self._members: dict[str, Member] = {}
+        self._members = Members(store.networks.remember)
+        self._board: PieceBoard | None = None
         self._total: int | None = None
         self._count_done: Callable[[], int] = lambda: 0
         # The part file, for as long as it is one.
@@ -188,23 +240,15 @@ class Download:
         return Progress(
             self._count_done(),
             self._total,
-            tuple(
-                NetworkProgress(
-                    member.name,
-                    member.type,
-                    member.status,
-                    member.note,
-                    member.stats.speed.read(),
-                    member.stats.bytes_used,
-                    member.stats.pieces,
-                    member.stats.saved_bytes,
-                    member.stats.extra_bytes,
-                    member.average_speed(),
-                )
-                for member in self._members.values()
-            ),
+            tuple(progress_of(member) for member in self._members.all),
             self._verified_bytes,
         )
+
+    def pieces(self) -> list[ShownPiece]:
+        """Empty if the file is not downloaded in pieces, or not yet."""
+        if self._board is not None:
+            return self._board.show()
+        return self._existing.show() if self._existing else []
 
     async def run(self) -> DownloadResult:
         """Whatever happens, the record says at the end how it went."""
@@ -216,10 +260,10 @@ class Download:
             raise
         except ResumeRefusedError as error:
             # Nothing is lost. The user has to choose, so this is no failure.
-            await self._stopped(DownloadState.PAUSED, str(error))
+            await self._stopped(DownloadState.PAUSED, str(error), error.code)
             raise
         except Exception as error:
-            await self._stopped(DownloadState.FAILED, _failure_text(error))
+            await self._stopped(DownloadState.FAILED, *_explain(error))
             raise
 
     def pause(self) -> None:
@@ -227,11 +271,16 @@ class Download:
         if self._task is not None:
             self._task.cancel()
 
-    async def _stopped(self, state: DownloadState, error: str | None = None) -> None:
+    async def _stopped(
+        self,
+        state: DownloadState,
+        error: str | None = None,
+        code: ErrorCode | None = None,
+    ) -> None:
         async def change() -> None:
             # A cancellation during the very last step finds a completed download.
             if can_change((await self._store.get(self._id)).state, state):
-                await self._store.change_state(self._id, state, error)
+                await self._store.change_state(self._id, state, error, code)
 
         # A broken database must not hide the first problem.
         with suppress(StoreError):
@@ -251,8 +300,9 @@ class Download:
             raise error from None
 
     async def _run(self) -> DownloadResult:
-        await self._store.change_state(self._id, DownloadState.CHECKING)
+        # First, so that progress() never shows a running download without its past.
         await self._restore()
+        await self._store.change_state(self._id, DownloadState.CHECKING)
         if path := await self._finish_without_network():
             return self._result(path)
         request = self._request
@@ -278,15 +328,15 @@ class Download:
         await self._store.change_state(self._id, DownloadState.DOWNLOADING)
         if report.warning:
             self._tell(f"Warning: {report.warning}")
+        # Before the download, so that networks that failed are shown too.
+        found: list[Member] = []
         for check in report.checks:
-            self._members.setdefault(
-                check.interface_name, Member(check.interface_name, check.network_type)
-            )
+            found.append(await self._members.find(check.interface, found))
 
         if checks:
-            path = await self._in_pieces(report, report.url, checks)
+            path = await self._in_pieces(report, report.url, checks, found)
         else:
-            path = await self._in_one_go(report, report.url)
+            path = await self._in_one_go(report, report.url, found)
         return self._result(path)
 
     def _warn_of_downgrade(self) -> None:
@@ -297,7 +347,7 @@ class Download:
             self._tell(f"Warning: {downgrade_warning(has_checksum=known)}")
 
     def _result(self, path: Path) -> DownloadResult:
-        used = sum(member.stats.bytes_used for member in self._members.values())
+        used = sum(member.stats.bytes_used for member in self._members.all)
         earlier = self._existing.done_bytes if self._existing else 0
         # With a checksum, a file never gets its final name before it was right.
         checksum = self._request.checksum
@@ -312,20 +362,16 @@ class Download:
 
     async def _restore(self) -> None:
         """Load what earlier runs did, and check the part file before anything else."""
-        for usage in await self._store.usage(self._id):
-            if self._options.restart:
+        self._members = await restore_members(self._store, self._record)
+        if self._options.restart:
+            for member in self._members.all:
                 # Their pieces will not be in the new file.
-                usage = replace(usage, saved_bytes=0, pieces=0)
-            member = self._members.setdefault(
-                usage.network, Member(usage.network, usage.type)
-            )
-            member.status = NetworkStatus.DISCONNECTED
-            member.restore(usage)
+                member.stats.saved_bytes = member.stats.pieces = 0
         part = self._record.part
         if part is None or self._options.restart:
             return
         pieces = await self._store.completed_pieces(self._id)
-        existing = self._existing = Existing(self._id, part, frozenset(pieces))
+        existing = self._existing = Existing(part, pieces)
         self._total = part.version.size
         done = existing.done_bytes
         self._count_done = lambda: done
@@ -384,7 +430,7 @@ class Download:
             return
         self._waiting = waiting
         if waiting:
-            self._tell("No network is connected. Waiting for one; Ctrl+C pauses.")
+            self._tell("No network is connected. Waiting for one.")
             await self._store.change_state(self._id, DownloadState.WAITING_FOR_NETWORK)
         else:
             self._tell("A network is back.")
@@ -398,14 +444,16 @@ class Download:
         missing = ", ".join(name for name in names if name not in found)
         # An earlier run used these names, so then they are right and can come back.
         if missing and not found and self._existing is None:
-            raise DownloadError(
-                f"Not connected: {missing}. Run `splice networks` to see the names."
-            )
+            raise DownloadError(f"Not connected: {missing}.", ErrorCode.NOT_CONNECTED)
         if missing:
             self._tell(f"Not connected now, but may join later: {missing}")
 
     async def _in_pieces(
-        self, report: LinkReport, url: str, checks: list[NetworkCheck]
+        self,
+        report: LinkReport,
+        url: str,
+        checks: list[NetworkCheck],
+        members: Sequence[Member],
     ) -> Path:
         first = checks[0].reply.file
         assert first is not None
@@ -419,7 +467,7 @@ class Download:
             name = checks[0].interface_name
             self._tell(f"{report.explanation} Using only {name}.")
             platform = only_networks(platform, (name,))
-            self._members = {name: self._members[name]}
+            self._members.all = [item for item in members if item.name == name]
         elif (chosen := self._request.networks) and len(chosen) == 1:
             # Others may be connected, so do not say that this is the only one.
             self._tell(f"Using only {chosen[0]}, as you chose.")
@@ -432,11 +480,11 @@ class Download:
         piece_size = existing.part.piece_size if existing else None
         # The recorded piece numbers only fit the old piece size.
         piece_size = piece_size or choose_piece_size(size, connections * len(checks))
-        board = PieceBoard(
+        board = self._board = PieceBoard(
             split_file(size, piece_size),
             self._limits,
             self._working,
-            existing.pieces if existing else (),
+            existing.pieces if existing else {},
         )
         self._count_done = lambda: board.done_bytes
         await self._delete_old_part()
@@ -457,7 +505,7 @@ class Download:
                     PieceJob(board, part, checkpoint, connections, self._limits),
                     self._members,
                     {
-                        check.interface_name: check.reply
+                        check.interface: check.reply
                         for check in report.checks
                         # The others are asked again at once.
                         if not check.unfinished
@@ -528,15 +576,17 @@ class Download:
             self._id,
             part,
             self._disk,
-            self._members,
+            self._members.all,
             self._limits,
             on_saved,
         )
 
-    def _working(self) -> set[str]:
-        return {name for name, member in self._members.items() if member.is_working()}
+    def _working(self) -> set[int]:
+        return {member.id for member in self._members.all if member.is_working()}
 
-    async def _in_one_go(self, report: LinkReport, url: str) -> Path:
+    async def _in_one_go(
+        self, report: LinkReport, url: str, members: Sequence[Member]
+    ) -> Path:
         checks = [
             check
             for check in report.checks
@@ -547,10 +597,8 @@ class Download:
         first = checks[0].reply.file
         assert first is not None
         self._total = first.size
-        self._members = {
-            check.interface_name: self._members[check.interface_name]
-            for check in checks
-        }
+        usable = {check.interface_name for check in checks}
+        self._members.all = [item for item in members if item.name in usable]
         self._tell(
             f"{report.explanation} Downloading it normally over one network: "
             f"{checks[0].interface_name}."
@@ -568,6 +616,7 @@ class Download:
                 self._platform,
                 url,
                 checks,
+                version,
                 self._members,
                 part,
                 checkpoint,

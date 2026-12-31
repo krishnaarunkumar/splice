@@ -1,17 +1,67 @@
 """The data that the download engine works with."""
 
 from dataclasses import dataclass, field
+from enum import StrEnum
 from pathlib import Path
 
 from downloader.probe.models import CheckLimits, FileInfo
 
+MOST_CONNECTIONS = 16
+
+
+class ErrorCode(StrEnum):
+    """What went wrong, for programs. The command line and the dashboard choose
+    their own next step for each one. Codes are stored, so never rename them."""
+
+    UNEXPECTED = "unexpected"
+    DATABASE = "database"
+    SYSTEM = "system"
+    STOPPING = "stopping"
+    # About one download or network that the user named.
+    NOT_FOUND = "not_found"
+    IN_USE = "in_use"
+    ALREADY_RUNNING = "already_running"
+    MUST_PAUSE = "must_pause"
+    ALREADY_COMPLETE = "already_complete"
+    ALREADY_CANCELLED = "already_cancelled"
+    # The file is complete, but a kill came before that was recorded.
+    RECORD_IS_OLD = "record_is_old"
+    USE_RESUME = "use_resume"
+    USE_RETRY = "use_retry"
+    MUST_CANCEL = "must_cancel"
+    NOTHING_TO_CONTINUE = "nothing_to_continue"
+    # About the networks, the link and the server.
+    DOWNLOAD_FAILED = "download_failed"
+    NOT_CONNECTED = "not_connected"
+    LINK_REFUSED = "link_refused"
+    NEW_LINK_REFUSED = "new_link_refused"
+    FILE_CHANGED = "file_changed"
+    # About the file on this computer.
+    STORAGE = "storage"
+    WRONG_CHECKSUM = "wrong_checksum"
+    # Continuing could give a broken file.
+    CANNOT_CONTINUE = "cannot_continue"
+    PART_MAY_BE_ANOTHER = "part_may_be_another"
+
 
 class DownloadError(Exception):
-    """Ends the whole download. The text is safe to show: it holds no address."""
+    """Ends the whole download. The text is safe to show: it holds no address.
+
+    It also names no command, because the dashboard shows it too.
+    """
+
+    code = ErrorCode.DOWNLOAD_FAILED
+
+    def __init__(self, text: str, code: ErrorCode | None = None) -> None:
+        super().__init__(text)
+        if code is not None:
+            self.code = code
 
 
 class RemoteFileChangedError(DownloadError):
     """The server now offers another file, so new parts would not fit."""
+
+    code = ErrorCode.FILE_CHANGED
 
     def __init__(self, difference: str) -> None:
         super().__init__(

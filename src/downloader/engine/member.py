@@ -1,13 +1,14 @@
 """What the engine remembers about one network, also while it is away."""
 
 import time
+from collections.abc import Awaitable, Callable, Collection
 from dataclasses import dataclass, field
 from enum import StrEnum
 
 from downloader.engine.models import Limits
 from downloader.engine.stats import NetworkStats
-from downloader.netif.models import NetworkType
-from downloader.store.models import Usage
+from downloader.netif.models import NetworkInterface
+from downloader.store.models import NetworkRecord, Usage
 
 
 class NetworkStatus(StrEnum):
@@ -18,10 +19,10 @@ class NetworkStatus(StrEnum):
     STOPPED = "stopped"
 
 
-@dataclass(slots=True)
+# Two members are never equal, so they can be keys of a dictionary.
+@dataclass(eq=False, slots=True)
 class Member:
-    name: str
-    type: NetworkType
+    network: NetworkRecord
     stats: NetworkStats = field(default_factory=NetworkStats)
     status: NetworkStatus = NetworkStatus.CHECKING
     # Why it is not downloading.
@@ -36,6 +37,14 @@ class Member:
     last_failure: float = 0.0
     _joined_at: float = 0.0
     _earlier_seconds: float = 0.0
+
+    @property
+    def id(self) -> int:
+        return self.network.id
+
+    @property
+    def name(self) -> str:
+        return self.network.name
 
     def restore(self, usage: Usage) -> None:
         """Add what an earlier run already recorded."""
@@ -85,6 +94,45 @@ class Member:
         self.refused = True
         self.status = NetworkStatus.STOPPED
         self.note = note
+
+
+class Members:
+    """Every network that takes part in one download, or did so earlier."""
+
+    def __init__(
+        self, remember: Callable[[NetworkInterface], Awaitable[NetworkRecord]]
+    ) -> None:
+        self._remember = remember
+        self.all: list[Member] = []
+
+    def restore(self, network: NetworkRecord, usage: Usage) -> None:
+        """Add a network of an earlier run. It may have usage on several days."""
+        for member in self.all:
+            if member.id == network.id:
+                break
+        else:
+            member = Member(network, status=NetworkStatus.DISCONNECTED)
+            self.all.append(member)
+        member.restore(usage)
+
+    async def find(
+        self, interface: NetworkInterface, taken: Collection[Member] = ()
+    ) -> Member:
+        """The member for a connected network: the earlier one, or a new one.
+
+        A phone on another USB port gets its old member back, and another Wi-Fi on
+        the same interface gets a new one. Members in `taken` belong to other
+        interfaces: two connected networks can look the same, such as two phones
+        whose hotspots have the same name.
+        """
+        network = await self._remember(interface)
+        for member in self.all:
+            if member.id == network.id and member not in taken:
+                member.network = network
+                return member
+        member = Member(network)
+        self.all.append(member)
+        return member
 
 
 def backoff(failures: int, limits: Limits, spread: float) -> float:

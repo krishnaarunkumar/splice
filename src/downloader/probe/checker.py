@@ -77,14 +77,12 @@ async def check_network(
         reply = reply or failure(trace, Outcome.TIMED_OUT, "No answer in time")
     # A try that failed may already have used the http address.
     downgraded |= trace.downgraded
-    return NetworkCheck(
-        interface.name, interface.type, replace(reply, downgraded=downgraded), tries
-    )
+    return NetworkCheck(interface, replace(reply, downgraded=downgraded), tries)
 
 
 def _left_behind(interface: NetworkInterface) -> NetworkCheck:
     reply = Reply(Outcome.TIMED_OUT, "No answer yet, so Splice goes on without it")
-    return NetworkCheck(interface.name, interface.type, reply, unfinished=True)
+    return NetworkCheck(interface, reply, unfinished=True)
 
 
 async def _stop_waiting_after(

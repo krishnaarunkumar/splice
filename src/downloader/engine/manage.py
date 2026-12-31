@@ -3,28 +3,29 @@
 
 import asyncio
 from collections.abc import Callable
-from dataclasses import dataclass
-from pathlib import Path
 
-from downloader.engine.command import (
+from downloader.engine.actions import (
+    FINISHED,
+    OldFile,
+    cancel,
+    check_can_cancel,
     check_can_continue,
+    find_old_file,
+    hold_or_refuse,
+    open_store,
+    refuse_if_moved,
+    remove,
+)
+from downloader.engine.command import (
     continue_file,
     exit_code_of,
     format_size,
-    hold_or_refuse,
-    open_store,
     run_async,
 )
 from downloader.engine.local import LocalSystem
-from downloader.engine.models import DownloadError
-from downloader.engine.resume import ResumeOptions, was_moved
-from downloader.engine.states import DownloadState, can_change
-from downloader.engine.storage import (
-    PartCheck,
-    delete_part,
-    look_at_part,
-    remove_placeholder,
-)
+from downloader.engine.resume import ResumeOptions
+from downloader.engine.states import DownloadState
+from downloader.engine.storage import PartCheck
 from downloader.netif.source import Platform
 from downloader.probe.headers import clean, redact_url
 from downloader.store.downloads import DownloadStore
@@ -91,34 +92,21 @@ def run_list(local: LocalSystem) -> int:
     return exit_code_of(lambda: run_async(_show_list(local)))
 
 
-@dataclass(frozen=True, slots=True)
-class _OldFile:
-    path: Path
-    check: PartCheck
-    saved: int
-
-    def question(self) -> str:
-        lines = [f"This deletes the unfinished file: {clean(str(self.path))}"]
-        if self.check is PartCheck.REPLACED:
-            lines.append(
-                "Warning: its inode number is different, so it may be another file "
-                "that only has the same name."
-            )
-        lines.append(f"{format_size(self.saved)} of it are already downloaded. Delete?")
-        return "\n".join(lines)
+def _question(old: OldFile) -> str:
+    lines = [f"This deletes the unfinished file: {clean(str(old.path))}"]
+    if old.check is PartCheck.REPLACED:
+        lines.append(
+            "Warning: its inode number is different, so it may be another file "
+            "that only has the same name."
+        )
+    lines.append(f"{format_size(old.saved)} of it are already downloaded. Delete?")
+    return "\n".join(lines)
 
 
-async def _find_old_file(store: DownloadStore, record: DownloadRecord) -> _OldFile:
-    assert record.part is not None
-    path, inode = record.part.path, record.part.inode
-    check = await asyncio.to_thread(look_at_part, path, inode)
-    return _OldFile(path, check, (await store.saved_bytes()).get(record.id, 0))
-
-
-def _user_agrees(old: _OldFile | None, *, yes: bool, ask: Ask) -> bool:
+def _user_agrees(old: OldFile | None, *, yes: bool, ask: Ask) -> bool:
     if old is None or old.check is PartCheck.MISSING or yes:
         return True
-    if ask(old.question()):
+    if ask(_question(old)):
         return True
     print("Nothing was changed.")
     return False
@@ -128,53 +116,18 @@ def _user_agrees(old: _OldFile | None, *, yes: bool, ask: Ask) -> bool:
 # the keyboard would block it. The second run checks everything again.
 
 
-async def _before_cancel(local: LocalSystem, download_id: int) -> _OldFile | None:
+async def _before_cancel(local: LocalSystem, download_id: int) -> OldFile | None:
     async with open_store(local) as store:
         await store.get(download_id)
         async with hold_or_refuse(local, download_id):
             record = await store.get(download_id)
-            _check_can_cancel(record)
-            await _refuse_if_moved(record)
-            return await _find_old_file(store, record) if record.part else None
-
-
-def _check_can_cancel(record: DownloadRecord) -> None:
-    if record.state is DownloadState.COMPLETED:
-        raise DownloadError(
-            f"Download {record.id} is complete, so there is nothing to cancel."
-        )
-    if not can_change(record.state, DownloadState.CANCELLED):
-        raise DownloadError(f"Download {record.id} is already {record.state}.")
-
-
-async def _refuse_if_moved(record: DownloadRecord) -> None:
-    """A kill just before the end can leave a finished file with an old record."""
-    part, final_path = record.part, record.final_path
-    if part is None or final_path is None:
-        return
-    if await asyncio.to_thread(was_moved, part, final_path):
-        raise DownloadError(
-            f"The file is already complete: {clean(str(final_path))}. "
-            f"`splice resume {record.id}` corrects the record."
-        )
+            await check_can_cancel(record)
+            return await find_old_file(store, record)
 
 
 async def _cancel(local: LocalSystem, download_id: int, *, asked: bool) -> None:
     async with open_store(local) as store, hold_or_refuse(local, download_id):
-        record = await store.get(download_id)
-        _check_can_cancel(record)
-        await _refuse_if_moved(record)
-        kept = None
-        if part := record.part:
-            found = await asyncio.to_thread(
-                delete_part, part.path, part.inode, even_if_replaced=asked
-            )
-            if found is PartCheck.REPLACED and not asked:
-                kept = part.path
-            if record.final_path is not None:
-                await asyncio.to_thread(remove_placeholder, record.final_path)
-        # After the file, because a file that no record knows would be left forever.
-        await store.cancel(download_id)
+        kept = await cancel(store, download_id, delete_replaced=asked)
     print(f"Download {download_id} is cancelled.")
     if kept is not None:
         print(f"Kept, because it may be another file: {clean(str(kept))}")
@@ -194,19 +147,19 @@ def run_cancel(
             told = old is not None and old.check is PartCheck.REPLACED and not yes
             run_async(_cancel(local, download_id, asked=told))
 
-    return exit_code_of(action) or (0 if agreed else 1)
+    return exit_code_of(action, download_id) or (0 if agreed else 1)
 
 
 async def _before_restart(
     local: LocalSystem, download_id: int, *, retry: bool
-) -> _OldFile | None:
+) -> OldFile | None:
     async with open_store(local) as store:
         await store.get(download_id)
         async with hold_or_refuse(local, download_id):
             record = await store.get(download_id)
             check_can_continue(download_id, record.state, retry=retry)
-            await _refuse_if_moved(record)
-            return await _find_old_file(store, record) if record.part else None
+            await refuse_if_moved(record)
+            return await find_old_file(store, record)
 
 
 def run_continue(
@@ -243,21 +196,7 @@ def run_continue(
                 )
             )
 
-    return exit_code_of(action) or (0 if agreed else 1)
-
-
-# `remove` only forgets downloads. No code below touches a downloaded file.
-_FINISHED = frozenset({DownloadState.COMPLETED, DownloadState.CANCELLED})
-
-
-def _check_can_remove(record: DownloadRecord) -> None:
-    if record.state in _FINISHED or record.part is None:
-        return
-    # Even if the file is missing: its drive may only be disconnected.
-    raise DownloadError(
-        f"Download {record.id} is {record.state} and still has an unfinished file: "
-        f"{clean(str(record.part.path))}\nUse `splice cancel {record.id}` first."
-    )
+    return exit_code_of(action, download_id) or (0 if agreed else 1)
 
 
 def _about_the_file(record: DownloadRecord, *, exists: bool) -> str:
@@ -272,11 +211,9 @@ def _about_the_file(record: DownloadRecord, *, exists: bool) -> str:
 async def _remove(store: DownloadStore, local: LocalSystem, download_id: int) -> None:
     await store.get(download_id)
     async with hold_or_refuse(local, download_id):
-        record = await store.get(download_id)
-        _check_can_remove(record)
-        path = record.final_path
-        exists = path is not None and await asyncio.to_thread(path.exists)
-        await store.remove(download_id)
+        record = await remove(store, download_id)
+    path = record.final_path
+    exists = path is not None and await asyncio.to_thread(path.exists)
     about = _about_the_file(record, exists=exists)
     print(f"Download {download_id} is removed from the list.{about}")
 
@@ -287,12 +224,12 @@ async def _remove_one(local: LocalSystem, download_id: int) -> None:
 
 
 def run_remove(local: LocalSystem, download_id: int) -> int:
-    return exit_code_of(lambda: run_async(_remove_one(local, download_id)))
+    return exit_code_of(lambda: run_async(_remove_one(local, download_id)), download_id)
 
 
 async def _finished(local: LocalSystem) -> list[DownloadRecord]:
     async with open_store(local) as store:
-        return [item for item in await store.list_all() if item.state in _FINISHED]
+        return [item for item in await store.list_all() if item.state in FINISHED]
 
 
 async def _remove_all(local: LocalSystem, download_ids: list[int]) -> None:
@@ -301,7 +238,7 @@ async def _remove_all(local: LocalSystem, download_ids: list[int]) -> None:
         states = {item.id: item.state for item in await store.list_all()}
         for number in download_ids:
             # Somebody may have retried or removed one while the question was open.
-            if states.get(number) in _FINISHED:
+            if states.get(number) in FINISHED:
                 await _remove(store, local, number)
 
 

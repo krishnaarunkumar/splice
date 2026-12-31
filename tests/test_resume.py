@@ -53,7 +53,8 @@ async def refused(
     pieces = await item.store.completed_pieces(item.number)
     with pytest.raises(ResumeRefusedError, match=match) as error:
         await (await item.again(options)).run()
-    assert f"splice resume {item.number} --restart" in str(error.value)
+    assert "Nothing was deleted" in str(error.value)
+    assert "splice" not in str(error.value)
     after = await item.record()
     assert (after.state, after.error) == (DownloadState.PAUSED, str(error.value))
     assert after.part == before.part
@@ -171,7 +172,7 @@ async def test_replaced_file_needs_the_users_word(tmp_path: Path) -> None:
     async with bench(server, tmp_path) as item:
         await item.pause_early()
         replace_with_copy(tmp_path / "file.bin.part")
-        await refused(item, "may still be good(.|\n)*--same-file")
+        await refused(item, "may still be good")
         download = await item.again(SAME_FILE)
         check_saved(await download.run(), server)
     assert any("cannot verify" in text for text in item.told)
@@ -210,7 +211,7 @@ async def test_same_file_needs_more_than_the_size(tmp_path: Path) -> None:
     server.etag = None
     async with bench(server, tmp_path, checksum=sum_of(server)) as item:
         await item.pause_early()
-        await refused(item, "also needs the same ETag or Last-Modified", SAME_FILE)
+        await refused(item, "ETag or Last-Modified date must be the same", SAME_FILE)
         # Without the option, the checksum is enough.
         check_saved(await (await item.again()).run(), server)
     assert any("checksum will decide" in text for text in item.told)

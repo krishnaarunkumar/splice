@@ -1,4 +1,5 @@
 import asyncio
+import dataclasses
 import os
 import signal
 import sqlite3
@@ -10,19 +11,20 @@ from collections.abc import AsyncIterator
 from contextlib import closing
 from datetime import date
 from pathlib import Path
+from typing import Any
 
 import pytest
 
-from downloader.engine.models import Checksum, DownloadRequest, FileVersion
+from downloader.engine.models import Checksum, DownloadRequest, ErrorCode, FileVersion
 from downloader.engine.states import DownloadState, InvalidStateChangeError
-from downloader.netif.models import NetworkType
+from downloader.netif.models import NetworkIdentity, NetworkInterface, NetworkType
 from downloader.store.database import Database, default_state_folder, open_database
 from downloader.store.downloads import DownloadStore
 from downloader.store.locks import pause_interrupted
 from downloader.store.locks_linux import FileLocks
 from downloader.store.migrations import MIGRATIONS, StoreError, migrate
-from downloader.store.models import PartRecord, Usage
-from downloader.store.settings import SettingsStore
+from downloader.store.models import UNKNOWN_NETWORK, PartRecord, Usage
+from downloader.store.settings import Settings, SettingsStore
 
 URL = "https://example.com/file.iso?token=secret"
 MONDAY, TUESDAY = date(2026, 12, 28), date(2026, 12, 29)
@@ -39,9 +41,25 @@ async def database(path: Path) -> AsyncIterator[Database]:
         yield database
 
 
+WLAN = NetworkInterface(
+    "wlan0", "10.0.0.5", None, NetworkType.WIFI, NetworkIdentity("wifi:Home", "Home")
+)
+PHONE = NetworkInterface(
+    "usb0", "10.0.1.5", None, NetworkType.USB_TETHER, NetworkIdentity("usb:1", "Phone")
+)
+
+
+async def store_with_networks(database: Database) -> DownloadStore:
+    """wlan0 gets the number 1 and usb0 the number 2."""
+    store = DownloadStore(database)
+    for interface in (WLAN, PHONE):
+        await store.networks.remember(interface)
+    return store
+
+
 @pytest.fixture
-def store(database: Database) -> DownloadStore:
-    return DownloadStore(database)
+async def store(database: Database) -> DownloadStore:
+    return await store_with_networks(database)
 
 
 def a_part(folder: Path, name: str = "file.iso") -> PartRecord:
@@ -50,7 +68,7 @@ def a_part(folder: Path, name: str = "file.iso") -> PartRecord:
 
 
 def wifi(day: date, used: int, saved: int = 0, pieces: int = 0) -> Usage:
-    return Usage("wlan0", NetworkType.WIFI, day, used, saved, 1, pieces, 0.5)
+    return Usage(1, day, used, saved, 1, pieces, 0.5)
 
 
 async def test_records_survive_closing(path: Path, tmp_path: Path) -> None:
@@ -60,11 +78,11 @@ async def test_records_survive_closing(path: Path, tmp_path: Path) -> None:
     request = DownloadRequest(URL, folder, ("wlan0", "usb0"), 3, checksum)
     part = a_part(folder, os.fsdecode(b"\xff.iso"))
     async with open_database(path) as database:
-        store = DownloadStore(database)
+        store = await store_with_networks(database)
         added = await store.add(request)
         assert (added.state, added.part) == (DownloadState.QUEUED, None)
         await store.set_part(added.id, part)
-        await store.save_progress(added.id, [0, 3], [wifi(MONDAY, 200, 200, 2)])
+        await store.save_progress(added.id, {0: 1, 3: 1}, [wifi(MONDAY, 200, 200, 2)])
         await SettingsStore(database).set("folder", "/a")
         await SettingsStore(database).set("folder", "/b")
     async with open_database(path) as database:
@@ -72,7 +90,7 @@ async def test_records_survive_closing(path: Path, tmp_path: Path) -> None:
         record = await store.get(added.id)
         assert await store.list_all() == [record]
         assert (record.request, record.part) == (request, part)
-        assert await store.completed_pieces(added.id) == {0, 3}
+        assert await store.completed_pieces(added.id) == {0: 1, 3: 1}
         assert await store.usage(added.id) == [wifi(MONDAY, 200, 200, 2)]
         assert await SettingsStore(database).get("folder") == "/b"
         assert await SettingsStore(database).get("unknown") is None
@@ -103,10 +121,14 @@ async def test_state_changes_are_checked(store: DownloadStore, tmp_path: Path) -
     with pytest.raises(InvalidStateChangeError):
         await store.change_state(number, DownloadState.COMPLETED)
     assert (await store.get(number)).state is DownloadState.QUEUED
-    await store.change_state(number, DownloadState.FAILED, "The disk is full.")
-    assert (await store.get(number)).error == "The disk is full."
+    await store.change_state(
+        number, DownloadState.FAILED, "The disk is full.", ErrorCode.STORAGE
+    )
+    failed = await store.get(number)
+    assert (failed.error, failed.error_code) == ("The disk is full.", ErrorCode.STORAGE)
     await store.change_state(number, DownloadState.QUEUED)
-    assert (await store.get(number)).error is None
+    queued = await store.get(number)
+    assert (queued.error, queued.error_code) == (None, None)
     with pytest.raises(StoreError, match="no download with the ID 99"):
         await store.change_state(99, DownloadState.CHECKING)
 
@@ -115,14 +137,14 @@ async def test_usage_is_added_up_for_each_day(
     store: DownloadStore, tmp_path: Path
 ) -> None:
     number = (await store.add(DownloadRequest(URL, tmp_path))).id
-    usb = Usage("usb0", NetworkType.USB_TETHER, MONDAY, bytes_used=7)
-    await store.save_progress(number, [], [wifi(MONDAY, 10), usb])
-    await store.save_progress(number, [1], [wifi(MONDAY, 5, 4, 1)])
+    usb = Usage(2, MONDAY, bytes_used=7)
+    await store.save_progress(number, {}, [wifi(MONDAY, 10), usb])
+    await store.save_progress(number, {1: 1}, [wifi(MONDAY, 5, 4, 1)])
     # The same download after midnight.
-    await store.save_progress(number, [], [wifi(TUESDAY, 3)])
+    await store.save_progress(number, {}, [wifi(TUESDAY, 3)])
     assert await store.usage(number) == [
+        Usage(1, MONDAY, 15, 4, 2, 1, 1.0),
         usb,
-        Usage("wlan0", NetworkType.WIFI, MONDAY, 15, 4, 2, 1, 1.0),
         wifi(TUESDAY, 3),
     ]
 
@@ -131,11 +153,11 @@ async def test_pieces_and_usage_are_saved_together(
     store: DownloadStore, tmp_path: Path
 ) -> None:
     number = (await store.add(DownloadRequest(URL, tmp_path))).id
-    await store.save_progress(number, [1], [wifi(MONDAY, 10)])
+    await store.save_progress(number, {1: 1}, [wifi(MONDAY, 10)])
     with pytest.raises(StoreError):
-        await store.save_progress(number, [2, 1], [wifi(MONDAY, 10)])
+        await store.save_progress(number, {2: 1, 1: 1}, [wifi(MONDAY, 10)])
     # Nothing of the failed call was kept, so repeating it counts nothing twice.
-    assert await store.completed_pieces(number) == {1}
+    assert await store.completed_pieces(number) == {1: 1}
     assert (await store.usage(number))[0].bytes_used == 10
 
 
@@ -144,24 +166,24 @@ async def test_new_part_forgets_pieces_but_not_used_data(
 ) -> None:
     number = (await store.add(DownloadRequest(URL, tmp_path))).id
     await store.set_part(number, a_part(tmp_path))
-    await store.save_progress(number, [0], [wifi(MONDAY, 100, 100, 1)])
+    await store.save_progress(number, {0: 1}, [wifi(MONDAY, 100, 100, 1)])
     await store.set_part(number, a_part(tmp_path, "other"))
-    assert await store.completed_pieces(number) == set()
+    assert await store.completed_pieces(number) == {}
     assert await store.usage(number) == [wifi(MONDAY, 100)]
 
 
 async def test_removing_keeps_what_each_network_used_each_day(
     store: DownloadStore, tmp_path: Path
 ) -> None:
-    usb = Usage("usb0", NetworkType.USB_TETHER, TUESDAY, bytes_used=7)
+    usb = Usage(2, TUESDAY, bytes_used=7)
     numbers = []
     for _ in range(3):
         number = (await store.add(DownloadRequest(URL, tmp_path))).id
         await store.save_progress(
-            number, [0], [wifi(MONDAY, 5), wifi(TUESDAY, 10), usb]
+            number, {0: 1}, [wifi(MONDAY, 5), wifi(TUESDAY, 10), usb]
         )
         numbers.append(number)
-    monday, tuesday = {"wlan0": 15}, {"wlan0": 30, "usb0": 21}
+    monday, tuesday = {1: 15}, {1: 30, 2: 21}
     # The rows of two removed downloads have to be added up, not replaced.
     for removed in [None, *numbers]:
         if removed is not None:
@@ -169,7 +191,7 @@ async def test_removing_keeps_what_each_network_used_each_day(
         assert await store.used_on(MONDAY) == monday
         assert await store.used_on(TUESDAY) == tuesday
     assert await store.list_all() == []
-    assert await store.completed_pieces(numbers[0]) == set()
+    assert await store.completed_pieces(numbers[0]) == {}
 
 
 async def test_ids_are_never_used_again(path: Path, tmp_path: Path) -> None:
@@ -275,6 +297,105 @@ def test_old_database_is_migrated_with_its_data() -> None:
             (1, "paused")
         ]
         assert connection.execute("SELECT * FROM removed_usage").fetchall() == []
+
+
+def test_usage_and_pieces_from_before_networks_had_numbers() -> None:
+    with closing(sqlite3.connect(":memory:", autocommit=True)) as connection:
+        connection.execute("PRAGMA foreign_keys = ON")
+        migrate(connection, MIGRATIONS[:2])
+        for statement in (
+            "INSERT INTO downloads (created_at, state, url, folder, connections, error)"
+            " VALUES ('now', 'failed', 'https://a/b', x'2f', 2, 'It broke.')",
+            "INSERT INTO pieces VALUES (1, 0), (1, 4)",
+            "INSERT INTO usage VALUES"
+            " (1, 'usb0', '2026-12-28', 'USB network', 10, 8, 1, 1, 2.5),"
+            " (1, 'usb0', '2026-12-29', 'USB tether', 20, 0, 0, 0, 0.5),"
+            " (1, 'wlan0', '2026-12-29', 'Wi-Fi', 30, 30, 0, 1, 1.0)",
+            "INSERT INTO removed_usage VALUES"
+            " ('eth0', '2026-12-29', 'Ethernet', 5),"
+            " ('wlan0', '2026-12-29', 'Wi-Fi', 7)",
+        ):
+            connection.execute(statement)
+        migrate(connection)
+
+        def rows(query: str) -> list[tuple[object, ...]]:
+            return connection.execute(query).fetchall()
+
+        assert rows("SELECT id, key, recognised, type FROM networks") == [
+            (1, "name:eth0", 0, "Ethernet"),
+            (2, "name:usb0", 0, "USB tether"),
+            (3, "name:wlan0", 0, "Wi-Fi"),
+        ]
+        assert rows("SELECT * FROM usage") == [
+            (1, 2, "2026-12-28", 10, 8, 1, 1, 2.5),
+            (1, 2, "2026-12-29", 20, 0, 0, 0, 0.5),
+            (1, 3, "2026-12-29", 30, 30, 0, 1, 1.0),
+        ]
+        assert rows("SELECT * FROM removed_usage") == [
+            (1, "2026-12-29", 5),
+            (3, "2026-12-29", 7),
+        ]
+        assert rows("SELECT * FROM pieces") == [(1, 0, None), (1, 4, None)]
+        assert rows("SELECT error, error_code FROM downloads") == [("It broke.", None)]
+        # The last link between the tables still works after they were replaced.
+        connection.execute("DELETE FROM downloads")
+        assert rows("SELECT * FROM usage") == rows("SELECT * FROM pieces") == []
+
+
+async def test_old_pieces_have_an_unknown_network(
+    store: DownloadStore, database: Database, tmp_path: Path
+) -> None:
+    number = (await store.add(DownloadRequest(URL, tmp_path))).id
+    await store.save_progress(number, {0: 1, 1: 2}, [])
+    await database.run(
+        lambda c: c.execute("UPDATE pieces SET network_id = NULL WHERE piece_index = 0")
+    )
+    assert await store.completed_pieces(number) == {0: UNKNOWN_NETWORK, 1: 2}
+
+
+async def test_limit_follows_a_phone_to_another_name(store: DownloadStore) -> None:
+    await store.networks.set_daily_limit(2, 5000)
+    moved = await store.networks.remember(dataclasses.replace(PHONE, name="usb7"))
+    assert (moved.id, moved.name, moved.daily_limit) == (2, "usb7", 5000)
+    # Another Wi-Fi on wlan0 is another network, without that limit.
+    cafe = NetworkIdentity("wifi:Cafe", "Cafe")
+    other = await store.networks.remember(dataclasses.replace(WLAN, known_as=cafe))
+    assert (other.id, other.name, other.daily_limit) == (3, "wlan0", None)
+    await store.networks.set_daily_limit(2, None)
+    assert (await store.networks.all())[2].daily_limit is None
+
+
+async def test_wrong_limits(store: DownloadStore) -> None:
+    for limit in (0, -5):
+        with pytest.raises(ValueError, match="more than 0"):
+            await store.networks.set_daily_limit(1, limit)
+    with pytest.raises(StoreError, match="no network with the ID 9") as error:
+        await store.networks.set_daily_limit(9, 5)
+    assert error.value.code is ErrorCode.NOT_FOUND
+
+
+async def test_settings(store: DownloadStore) -> None:
+    assert await store.settings.load() == Settings()
+    assert Settings().max_running == 3
+    # Linux allows folder names that are not valid text.
+    changed = Settings(Path("/a", os.fsdecode(b"caf\xe9")), 4, 5)
+    await store.settings.save(changed)
+    assert await store.settings.load() == changed
+
+
+@pytest.mark.parametrize(
+    "values",
+    [
+        {"folder": Path("relative")},
+        {"connections": 0},
+        {"connections": 17},
+        {"max_running": 0},
+        {"max_running": 21},
+    ],
+)
+def test_wrong_settings(values: dict[str, Any]) -> None:
+    with pytest.raises(ValueError, match=next(iter(values))):
+        Settings(**values)
 
 
 def test_failed_migration_changes_nothing() -> None:

@@ -3,13 +3,13 @@
 The database alone is never trusted: the part file and the server are both checked.
 """
 
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from enum import Enum, auto
 from pathlib import Path
 
-from downloader.engine.models import Checksum, DownloadError, FileVersion
-from downloader.engine.pieces import split_file
+from downloader.engine.models import Checksum, DownloadError, ErrorCode, FileVersion
+from downloader.engine.pieces import ShownPiece, show_saved, split_file
 from downloader.engine.storage import PartFile, PartProblem, reopen_part_file
 from downloader.probe.headers import clean
 from downloader.probe.models import NetworkCheck
@@ -29,25 +29,19 @@ class ResumeOptions:
 class ResumeRefusedError(DownloadError):
     """Continuing could give a broken file. The user decides what happens next."""
 
-    def __init__(self, download_id: int, reason: str, *, trust: bool = False) -> None:
-        text = f"{reason}\nNothing was deleted. "
-        if trust:
-            text += (
-                f"If you are sure that it is the same file: "
-                f"`splice resume {download_id} --same-file`. "
-            )
-        super().__init__(
-            f"{text}To start again from zero: `splice resume {download_id} --restart`."
-        )
+    code = ErrorCode.CANNOT_CONTINUE
+
+    def __init__(self, reason: str, code: ErrorCode | None = None) -> None:
+        super().__init__(f"{reason}\nNothing was deleted.", code)
 
 
 @dataclass(frozen=True, slots=True)
 class Existing:
     """What an earlier run left behind."""
 
-    download_id: int
     part: PartRecord
-    pieces: frozenset[int]
+    # Each piece number, and the number of the network that fetched it.
+    pieces: Mapping[int, int]
 
     @property
     def done_bytes(self) -> int:
@@ -64,13 +58,15 @@ class Existing:
     def is_whole(self) -> bool:
         return self.done_bytes == self.part.version.size
 
+    def show(self) -> list[ShownPiece]:
+        return show_part(self.part, self.pieces)
+
     def open(self, *, same_file: bool) -> PartFile:
         """Blocks. Refuses a file that is not surely the one we wrote."""
         part = self.part
         path = clean(str(part.path))
         if part.piece_size is None or part.version.size is None:
             raise ResumeRefusedError(
-                self.download_id,
                 "This server could not send the file in parts, so the unfinished file "
                 f"cannot be continued: {path}",
             )
@@ -86,22 +82,25 @@ class Existing:
             case PartFile():
                 return opened
             case PartProblem.MISSING:
-                raise ResumeRefusedError(
-                    self.download_id, f"The unfinished file is not there: {path}"
-                )
+                raise ResumeRefusedError(f"The unfinished file is not there: {path}")
             case PartProblem.WRONG_SIZE:
                 raise ResumeRefusedError(
-                    self.download_id,
                     f"Something changed the size of the unfinished file: {path}",
                 )
             case PartProblem.OTHER_INODE:
                 raise ResumeRefusedError(
-                    self.download_id,
                     "The unfinished file may have been replaced, because its inode "
                     f"number is different: {path}\nIt may still be good: FAT and exFAT "
                     "drives can change this number when they are connected again.",
-                    trust=True,
+                    ErrorCode.PART_MAY_BE_ANOTHER,
                 )
+
+
+def show_part(part: PartRecord, completed: Mapping[int, int]) -> list[ShownPiece]:
+    size, piece_size = part.version.size, part.piece_size
+    if size is None or piece_size is None:
+        return []
+    return show_saved(len(split_file(size, piece_size)), completed)
 
 
 class Match(Enum):
@@ -142,13 +141,11 @@ def choose_matching(
     same = proven + matches[Match.SIZE_ONLY]
     if not checks:
         raise ResumeRefusedError(
-            existing.download_id,
             "The server does not send parts of the file now, so it cannot be "
             "continued. This may be temporary, so you can also try again later.",
         )
     if not same:
         raise ResumeRefusedError(
-            existing.download_id,
             f"The file on the server has changed ({differences[0]}). Parts of two "
             "files do not fit together.",
         )
@@ -161,13 +158,11 @@ def choose_matching(
         )
     if same_file:
         raise ResumeRefusedError(
-            existing.download_id,
-            "Only the size of the file on the server can be compared. --same-file also "
-            "needs the same ETag or Last-Modified date.",
+            "Only the size of the file on the server can be compared. To trust the "
+            "unfinished file, the ETag or Last-Modified date must be the same too.",
         )
     if checksum is None:
         raise ResumeRefusedError(
-            existing.download_id,
             "Only the size of the file on the server can be compared, so it may have "
             "changed, and no checksum was given that would show it.",
         )
@@ -184,7 +179,8 @@ def accept_new_link(
     if not checks:
         raise DownloadError(
             "The new link does not send parts of the file, so it cannot continue this "
-            "download. The old link was kept."
+            "download. The old link was kept.",
+            ErrorCode.NEW_LINK_REFUSED,
         )
     found = [FileVersion.of(check.reply.file) for check in checks if check.reply.file]
     if any(compare(saved, version) is Match.ETAG for version in found):
@@ -193,13 +189,15 @@ def accept_new_link(
     if not same_size:
         raise DownloadError(
             f"The new link gives another file: it has {found[0].size:,} bytes instead "
-            f"of {saved.size:,}. The old link was kept."
+            f"of {saved.size:,}. The old link was kept.",
+            ErrorCode.NEW_LINK_REFUSED,
         )
     if checksum is None:
         raise DownloadError(
             "The new link gives a file of the same size, but not the same ETag, so it "
             "may be another file. No checksum was given that would show it. The old "
-            "link was kept."
+            "link was kept.",
+            ErrorCode.NEW_LINK_REFUSED,
         )
     # From now on, the ETag of the new server is the one to compare.
     return same_size[0], (

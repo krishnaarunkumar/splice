@@ -235,7 +235,7 @@ async def saved_state(folder: Path) -> Saved:
         record = (await store.list_all())[-1]
         return Saved(
             record,
-            await store.completed_pieces(record.id),
+            set(await store.completed_pieces(record.id)),
             await store.usage(record.id),
         )
 
