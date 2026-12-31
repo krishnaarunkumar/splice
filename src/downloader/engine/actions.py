@@ -21,7 +21,7 @@ from downloader.engine.downloader import (
 from downloader.engine.local import LocalSystem
 from downloader.engine.models import DownloadError, ErrorCode, Limits
 from downloader.engine.resume import accept_new_link, was_moved
-from downloader.engine.states import DownloadState, can_change
+from downloader.engine.states import FINISHED_STATES, DownloadState, can_change
 from downloader.engine.storage import (
     PartCheck,
     delete_part,
@@ -36,9 +36,6 @@ from downloader.store.database import DATABASE_NAME, open_database
 from downloader.store.downloads import DownloadStore
 from downloader.store.locks import hold, pause_interrupted
 from downloader.store.models import DownloadRecord, PartRecord
-
-# `remove` only forgets downloads. It never touches a downloaded file.
-FINISHED = frozenset({DownloadState.COMPLETED, DownloadState.CANCELLED})
 
 
 @asynccontextmanager
@@ -190,7 +187,7 @@ async def cancel(
 async def remove(store: DownloadStore, download_id: int) -> DownloadRecord:
     """Take a download off the list. Gives the record that it had."""
     record = await store.get(download_id)
-    if record.state not in FINISHED and record.part is not None:
+    if record.state not in FINISHED_STATES and record.part is not None:
         # Even if the file is missing: its drive may only be disconnected.
         raise DownloadError(
             f"Download {record.id} is {record.state} and still has an unfinished "

@@ -5,7 +5,6 @@ import asyncio
 from collections.abc import Callable
 
 from downloader.engine.actions import (
-    FINISHED,
     OldFile,
     cancel,
     check_can_cancel,
@@ -24,7 +23,7 @@ from downloader.engine.command import (
 )
 from downloader.engine.local import LocalSystem
 from downloader.engine.resume import ResumeOptions
-from downloader.engine.states import DownloadState
+from downloader.engine.states import FINISHED_STATES, DownloadState
 from downloader.engine.storage import PartCheck
 from downloader.netif.source import Platform
 from downloader.probe.headers import clean, redact_url
@@ -229,7 +228,9 @@ def run_remove(local: LocalSystem, download_id: int) -> int:
 
 async def _finished(local: LocalSystem) -> list[DownloadRecord]:
     async with open_store(local) as store:
-        return [item for item in await store.list_all() if item.state in FINISHED]
+        return [
+            item for item in await store.list_all() if item.state in FINISHED_STATES
+        ]
 
 
 async def _remove_all(local: LocalSystem, download_ids: list[int]) -> None:
@@ -238,7 +239,7 @@ async def _remove_all(local: LocalSystem, download_ids: list[int]) -> None:
         states = {item.id: item.state for item in await store.list_all()}
         for number in download_ids:
             # Somebody may have retried or removed one while the question was open.
-            if states.get(number) in FINISHED:
+            if states.get(number) in FINISHED_STATES:
                 await _remove(store, local, number)
 
 

@@ -9,6 +9,9 @@ from downloader.engine.states import RUNNING_STATES, DownloadState
 from downloader.engine.tasks import finish_first
 from downloader.store.downloads import DownloadStore
 
+# Held by the dashboard server, so that there is only one. Download IDs start at 1.
+SERVER_LOCK = 0
+
 
 class DownloadLock(Protocol):
     def release(self) -> None: ...
@@ -49,12 +52,16 @@ async def pause_interrupted(store: DownloadStore, locks: DownloadLocks) -> list[
     """
     paused = []
     for record in await store.list_all():
-        if record.state in RUNNING_STATES and await _pause(store, locks, record.id):
+        if record.state in RUNNING_STATES and await pause_if_interrupted(
+            store, locks, record.id
+        ):
             paused.append(record.id)
     return paused
 
 
-async def _pause(store: DownloadStore, locks: DownloadLocks, download_id: int) -> bool:
+async def pause_if_interrupted(
+    store: DownloadStore, locks: DownloadLocks, download_id: int
+) -> bool:
     async with hold(locks, download_id) as held:
         # It may have ended normally between reading the list and taking the lock.
         if not held or (await store.get(download_id)).state not in RUNNING_STATES:

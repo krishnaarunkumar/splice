@@ -4,6 +4,7 @@ import asyncio
 import hashlib
 import os
 from collections.abc import Callable
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -30,6 +31,7 @@ from downloader.engine.resume import (
     compare,
 )
 from downloader.engine.states import DownloadState
+from downloader.netif.models import NetworkInterface
 from downloader.store.downloads import DownloadStore
 
 SAME_FILE = ResumeOptions(same_file=True)
@@ -371,6 +373,27 @@ async def test_kill_just_after_the_rename(
     check_saved(result, server)
     assert result.path.name == "file.bin"
     assert server.requests == []
+
+
+async def test_last_network_disappears_before_the_link_check(tmp_path: Path) -> None:
+    class Flickering(FakeNetworks):
+        """There when Splice waits for it, and gone when the check lists it."""
+
+        looks = 0
+
+        async def list_interfaces(self) -> list[NetworkInterface]:
+            self.looks += 1
+            return [] if self.looks in (2, 3) else self.interfaces
+
+    server = FileServer(random_file(500_000))
+    platform = networks(2)
+    assert isinstance(platform.network_source, FakeNetworks)
+    source = Flickering(*platform.network_source.interfaces)
+    async with bench(
+        server, tmp_path, replace(platform, network_source=source)
+    ) as item:
+        check_saved(await (await item.again()).run(), server)
+    assert sum("Waiting for one" in text for text in item.told) == 1
 
 
 async def test_waiting_without_a_limit_for_a_network(tmp_path: Path) -> None:

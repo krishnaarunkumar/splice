@@ -18,9 +18,11 @@ def test_version_matches_pyproject() -> None:
     assert project["version"] == __version__
 
 
-def test_serve_says_it_is_not_built(capsys: pytest.CaptureFixture[str]) -> None:
-    assert main(["serve"]) == 1
-    assert "not built yet" in capsys.readouterr().err
+@pytest.mark.parametrize("port", ["80", "0", "65536", "http"])
+def test_serve_refuses_a_port_that_cannot_work(port: str) -> None:
+    with pytest.raises(SystemExit) as error:
+        main(["serve", "--port", port])
+    assert error.value.code == 2
 
 
 def test_command_is_required() -> None:

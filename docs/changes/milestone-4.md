@@ -100,7 +100,7 @@ not listed.
 | `DownloadStore` | New | All stored facts about downloads | database | `open_store` |
 | `DownloadStore.add` | New | Records a new download as queued | request → `DownloadRecord` | `get_file` |
 | `DownloadStore.get`, `DownloadStore.list_all` | New | Read one or all downloads | ID → record; none → records | the commands, `pause_interrupted` |
-| `DownloadStore.change_state` | New | Changes the state, if that is allowed | ID, state, error | `Download`, `continue_file`, `_pause` |
+| `DownloadStore.change_state` | New | Changes the state, if that is allowed | ID, state, error | `Download`, `continue_file`, `pause_if_interrupted` |
 | `DownloadStore.set_part` | New | Remembers a new `.part` file | ID, `PartRecord` | `_open_part` |
 | `DownloadStore.set_part_inode` | New | The user confirmed that it is the same file | ID, inode | `_reopen` |
 | `DownloadStore.replace_link` | New | Saves an accepted new link | ID, address, version | `actions.replace_link` |
@@ -121,9 +121,9 @@ not listed.
 | --- | --- | --- | --- | --- |
 | `DownloadLock` (protocol) | New | A held lock, with `release` | - | `hold` |
 | `DownloadLocks` (protocol) | New | `try_lock` for one download | ID → lock or `None` | `hold`, `LocalSystem` |
-| `hold` | New | Holds a lock during a block | locks, ID → yes/no | `hold_or_refuse`, `_pause` |
+| `hold` | New | Holds a lock during a block | locks, ID → yes/no | `hold_or_refuse`, `pause_if_interrupted` |
 | `pause_interrupted` | New | Finds downloads that say "running" but have no program | store, locks → IDs | `open_store` |
-| `_pause` | New | Marks one of them as paused | store, locks, ID → yes/no | `pause_interrupted` |
+| `pause_if_interrupted` | New | Marks one of them as paused | store, locks, ID → yes/no | `pause_interrupted` |
 | `FileLocks`, `FileLocks.try_lock` | New | One lock file for each download | ID → `FileLock` or `None` | `linux_system`; `hold` |
 | `FileLock`, `FileLock.release` | New | Closing the file frees the lock | none | `try_lock`; `hold` |
 
@@ -213,7 +213,7 @@ Removed: `cut_to`, `publish`, `delete_unfinished_part` and `_abandon`.
 | `Download._restore` | New | Loads usage and pieces of earlier runs | none | `_run` |
 | `Download._finish_without_network` | New | If all bytes are there, only the last steps are left | none → path or `None` | `_run` |
 | `Download._still_the_same` | New | Compares with the server, shows warnings | existing, checks → checks | `_run` |
-| `Download._wait_for_network` | New | Waits without a limit if none is connected | none | `_run` |
+| `Download._wait_for_network` | New | Waits without a limit if none is connected | none | `_check_link` (milestone 5) |
 | `Download._set_waiting` | New | Records and shows waiting | yes/no | `_wait_for_network`, `_in_pieces`, `Supervisor` |
 | `Download._report_missing` | Changed | A name from an earlier run may come back | names | `_run` |
 | `Download._in_pieces` | Changed | Uses the old piece size and pieces, runs the checkpoint | report, address, checks → path | `_run` |

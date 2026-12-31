@@ -55,7 +55,9 @@ class Desk:
         return (await self.manager.create(request)).record.id
 
     async def states(self) -> list[DownloadState]:
-        return [view.record.state for view in await self.manager.views()]
+        views = await self.manager.active() + await self.manager.history()
+        views.sort(key=lambda view: view.record.id)
+        return [view.record.state for view in views]
 
     async def until(
         self, number: int, check: Callable[[DownloadView], bool]
@@ -90,7 +92,8 @@ async def desk_of(
     folder.mkdir(exist_ok=True)
     async with (
         serve(server.handle) as base,
-        open_manager(networks(2), local, limits=QUICK) as manager,
+        open_store(local) as store,
+        open_manager(networks(2), local, store, limits=QUICK) as manager,
     ):
         yield Desk(manager, server, base, folder)
 
@@ -298,7 +301,8 @@ async def test_removing(desk: Desk) -> None:
     await desk.manager.remove(done)
     await refused(desk.manager.view(done), ErrorCode.NOT_FOUND)
     assert await desk.manager.remove_finished() == 1
-    assert [view.record.id for view in await desk.manager.views()] == [running]
+    assert [view.record.id for view in await desk.manager.active()] == [running]
+    assert await desk.manager.history() == []
     assert sorted(os.listdir(desk.folder)) == ["a", "b", "c.part"]
 
 

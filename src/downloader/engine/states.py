@@ -20,6 +20,8 @@ _S = DownloadState
 RUNNING_STATES = frozenset(
     {_S.CHECKING, _S.DOWNLOADING, _S.WAITING_FOR_NETWORK, _S.VERIFYING}
 )
+# Nothing is left to do. The dashboard shows these as the history.
+FINISHED_STATES = frozenset({_S.COMPLETED, _S.CANCELLED})
 _STOPPED = frozenset({_S.PAUSED, _S.FAILED, _S.CANCELLED})
 
 _ALLOWED: dict[DownloadState, frozenset[DownloadState]] = {

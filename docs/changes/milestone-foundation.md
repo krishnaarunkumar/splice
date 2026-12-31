@@ -1,5 +1,8 @@
 # Milestone: foundation
 
+> Since milestone 5, `serve` starts a real server. The text below describes the first step,
+> when it only printed an error. `test_serve_says_it_is_not_built` is gone.
+
 This describes the project as it was at this milestone. Later changes to these
 files are in [milestone 1](milestone-1.md): `netif` is no longer empty,
 `cli.py` has a `networks` command, aiohttp and aiodns are in use, and

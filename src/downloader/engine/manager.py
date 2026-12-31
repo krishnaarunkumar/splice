@@ -6,13 +6,13 @@ download themselves. Everything here runs in the event loop.
 
 import asyncio
 from collections import deque
-from collections.abc import AsyncIterator, Callable
+from collections.abc import AsyncIterator, Callable, Mapping
 from contextlib import asynccontextmanager, suppress
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 from downloader.engine import actions
-from downloader.engine.actions import FINISHED, hold_or_refuse, open_store
+from downloader.engine.actions import hold_or_refuse
 from downloader.engine.downloader import Download, Progress, saved_progress
 from downloader.engine.local import LocalSystem
 from downloader.engine.models import (
@@ -23,9 +23,10 @@ from downloader.engine.models import (
 )
 from downloader.engine.pieces import ShownPiece
 from downloader.engine.resume import ResumeOptions, show_part
-from downloader.engine.states import RUNNING_STATES, DownloadState
+from downloader.engine.states import FINISHED_STATES, RUNNING_STATES, DownloadState
 from downloader.netif.source import Platform
 from downloader.store.downloads import DownloadStore
+from downloader.store.locks import pause_if_interrupted
 from downloader.store.models import DownloadRecord
 from downloader.store.settings import Settings
 
@@ -40,6 +41,8 @@ class DownloadView:
     record: DownloadRecord
     progress: Progress
     messages: tuple[str, ...] = ()
+    # A terminal runs it, so only that terminal can pause it, and its speed is unknown.
+    in_terminal: bool = False
 
 
 @dataclass(slots=True)
@@ -83,6 +86,8 @@ class DownloadManager:
         # here, because a terminal may be about to start its own.
         self._waiting: dict[int, ResumeOptions] = {}
         self._known: dict[int, _Known] = {}
+        # Those that stopped running since take_ended() was called.
+        self._ended: set[int] = set()
         self._stopping = False
 
     # --- what the dashboard shows -------------------------------------------------
@@ -90,17 +95,50 @@ class DownloadManager:
     async def view(self, download_id: int) -> DownloadView:
         return await self._view(await self._store.get(download_id))
 
-    async def views(self) -> list[DownloadView]:
-        """Every recorded download, also those of a terminal."""
-        return [await self._view(record) for record in await self._store.list_all()]
+    async def active(
+        self, known: Mapping[int, DownloadView] | None = None
+    ) -> list[DownloadView]:
+        """Every download that is not finished, also those of a terminal.
+
+        With `known` views, the database is not asked again about a download that does
+        not run here and has the same record. The progress of a terminal is then old.
+        """
+        known = known or {}
+        views = []
+        for record in await self._store.list_active():
+            old = known.get(record.id)
+            if old and old.record == record and self._download(record.id) is None:
+                views.append(replace(old, messages=self._messages(record.id)))
+            else:
+                views.append(await self._view(record))
+        return views
+
+    async def history(
+        self, *, before: int | None = None, limit: int = 50
+    ) -> list[DownloadView]:
+        """Completed and cancelled ones, newest first, with an ID below `before`."""
+        records = await self._store.list_finished(before=before, limit=limit)
+        return [await self._view(record) for record in records]
 
     async def _view(self, record: DownloadRecord) -> DownloadView:
-        known = self._known.get(record.id)
-        messages = tuple(known.messages) if known else ()
-        download = self._download(record.id)
-        if download is not None and record.state in RUNNING_STATES:
-            return DownloadView(record, download.progress(), messages)
-        return DownloadView(record, await saved_progress(self._store, record), messages)
+        messages = self._messages(record.id)
+        if record.state in RUNNING_STATES:
+            if download := self._download(record.id):
+                return DownloadView(record, download.progress(), messages)
+            record = await self._without_us(record)
+        return DownloadView(
+            record,
+            await saved_progress(self._store, record),
+            messages,
+            in_terminal=record.state in RUNNING_STATES,
+        )
+
+    async def _without_us(self, record: DownloadRecord) -> DownloadRecord:
+        """The true state of a download that says it is running, but not here."""
+        # A terminal that was killed could not record that it stopped.
+        await pause_if_interrupted(self._store, self._local.locks, record.id)
+        # Ours may also have ended since the record was read.
+        return await self._store.get(record.id)
 
     async def pieces(self, download_id: int) -> list[ShownPiece]:
         """In order. Empty if the file is not downloaded in pieces, or not yet."""
@@ -111,6 +149,14 @@ class DownloadManager:
         if record.part is None:
             return []
         return show_part(record.part, await self._store.completed_pieces(download_id))
+
+    def take_ended(self) -> set[int]:
+        """Which ones stopped running since the last call.
+
+        A small download can begin and end between two calls of active().
+        """
+        ended, self._ended = self._ended, set()
+        return ended
 
     def _download(self, download_id: int) -> Download | None:
         run = self._running.get(download_id)
@@ -231,7 +277,7 @@ class DownloadManager:
         """Take every completed and cancelled download off the list."""
         removed = 0
         for record in await self._store.list_all():
-            if record.state in FINISHED:
+            if record.state in FINISHED_STATES:
                 # Someone may have retried or removed it since the list was read.
                 with suppress(DownloadError):
                     await self.remove(record.id)
@@ -282,6 +328,7 @@ class DownloadManager:
     def _when_ended(self, download_id: int) -> Callable[[asyncio.Task[None]], None]:
         def ended(_: asyncio.Task[None]) -> None:
             del self._running[download_id]
+            self._ended.add(download_id)
             self._start_waiting()
 
         return ended
@@ -330,12 +377,18 @@ class DownloadManager:
     @asynccontextmanager
     async def _only_action(self, download_id: int) -> AsyncIterator[None]:
         # An unknown ID ends here, so it leaves no entry and no lock file.
-        await self._store.get(download_id)
+        record = await self._store.get(download_id)
         async with self._remembered(download_id).lock:
+            if record.state in RUNNING_STATES and self._download(download_id) is None:
+                await self._without_us(record)
             yield
 
     def _remembered(self, download_id: int) -> _Known:
         return self._known.setdefault(download_id, _Known())
+
+    def _messages(self, download_id: int) -> tuple[str, ...]:
+        known = self._known.get(download_id)
+        return tuple(known.messages) if known else ()
 
     def _teller(self, download_id: int) -> Callable[[str], None]:
         return self._remembered(download_id).messages.append
@@ -358,18 +411,18 @@ class DownloadManager:
 async def open_manager(
     platform: Platform,
     local: LocalSystem,
+    store: DownloadStore,
     *,
     limits: Limits | None = None,
 ) -> AsyncIterator[DownloadManager]:
     """Everything is paused and saved before this ends, whatever the reason."""
-    async with open_store(local) as store:
-        settings = await store.settings.load()
-        async with asyncio.TaskGroup() as group:
-            manager = DownloadManager(
-                platform, local, store, group, settings.max_running, limits or Limits()
-            )
-            try:
-                await manager.start()
-                yield manager
-            finally:
-                await manager.stop()
+    settings = await store.settings.load()
+    async with asyncio.TaskGroup() as group:
+        manager = DownloadManager(
+            platform, local, store, group, settings.max_running, limits or Limits()
+        )
+        try:
+            await manager.start()
+            yield manager
+        finally:
+            await manager.stop()

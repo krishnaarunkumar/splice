@@ -66,6 +66,10 @@ def numbered_name(name: str, number: int) -> str:
 
 
 def create_part_file(folder: Path, name: str, size: int | None) -> PartFile:
+    # safe_filename() already made sure of this. A mistake there must not be enough
+    # to write outside the folder that the user chose.
+    if name in ("", ".", "..") or "/" in name or "\0" in name:
+        raise StorageError("The server gave a file name that cannot be used.")
     try:
         if not folder.is_dir():
             raise StorageError(f"The folder does not exist: {folder}")

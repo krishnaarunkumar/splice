@@ -9,8 +9,9 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 from downloader.engine.models import Checksum, DownloadRequest, ErrorCode, FileVersion
-from downloader.engine.states import DownloadState, check_change
+from downloader.engine.states import FINISHED_STATES, DownloadState, check_change
 from downloader.store.database import Database
+from downloader.store.logins import LoginStore
 from downloader.store.migrations import StoreError, transaction
 from downloader.store.models import (
     UNKNOWN_NETWORK,
@@ -105,11 +106,16 @@ def _forget_pieces(connection: sqlite3.Connection, download_id: int) -> None:
     )
 
 
+# Only our own words, so they can be part of the SQL text.
+_FINISHED = ", ".join(f"'{state.value}'" for state in sorted(FINISHED_STATES))
+
+
 class DownloadStore:
     def __init__(self, database: Database) -> None:
         self._database = database
         self.networks = NetworkStore(database)
         self.settings = SettingsStore(database)
+        self.logins = LoginStore(database)
 
     async def add(self, request: DownloadRequest) -> DownloadRecord:
         checksum = request.checksum
@@ -147,6 +153,32 @@ class DownloadStore:
     async def list_all(self) -> list[DownloadRecord]:
         def work(connection: sqlite3.Connection) -> list[DownloadRecord]:
             rows = connection.execute("SELECT * FROM downloads ORDER BY id")
+            return [_record(row) for row in rows]
+
+        return await self._database.run(work)
+
+    async def list_active(self) -> list[DownloadRecord]:
+        """Every download that still has something to do, oldest first."""
+
+        def work(connection: sqlite3.Connection) -> list[DownloadRecord]:
+            rows = connection.execute(
+                f"SELECT * FROM downloads WHERE state NOT IN ({_FINISHED}) ORDER BY id"
+            )
+            return [_record(row) for row in rows]
+
+        return await self._database.run(work)
+
+    async def list_finished(
+        self, *, before: int | None, limit: int
+    ) -> list[DownloadRecord]:
+        """Completed and cancelled ones, newest first, with an ID below `before`."""
+
+        def work(connection: sqlite3.Connection) -> list[DownloadRecord]:
+            rows = connection.execute(
+                f"SELECT * FROM downloads WHERE state IN ({_FINISHED})"
+                " AND (?1 IS NULL OR id < ?1) ORDER BY id DESC LIMIT ?2",
+                (before, limit),
+            )
             return [_record(row) for row in rows]
 
         return await self._database.run(work)

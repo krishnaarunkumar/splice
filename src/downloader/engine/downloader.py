@@ -59,6 +59,7 @@ from downloader.probe.checker import check_link
 from downloader.probe.headers import clean
 from downloader.probe.models import (
     LinkReport,
+    LinkResult,
     NetworkCheck,
     Outcome,
     Retry,
@@ -309,13 +310,7 @@ class Download:
         if request.networks is not None:
             self._platform = only_networks(self._platform, request.networks)
             await self._report_missing(request.networks)
-        await self._wait_for_network()
-        report = await check_link(
-            self._platform,
-            request.url,
-            limits=self._limits.link_check,
-            on_retry=lambda retry: self._tell(f"  {retry_text(retry)}"),
-        )
+        report = await self._check_link()
         if report.downgraded:
             self._warn_of_downgrade()
         if failed := failed_networks_text(report):
@@ -338,6 +333,19 @@ class Download:
         else:
             path = await self._in_one_go(report, report.url, found)
         return self._result(path)
+
+    async def _check_link(self) -> LinkReport:
+        while True:
+            await self._wait_for_network()
+            report = await check_link(
+                self._platform,
+                self._request.url,
+                limits=self._limits.link_check,
+                on_retry=lambda retry: self._tell(f"  {retry_text(retry)}"),
+            )
+            # The last network may have gone after the wait. That is no failure.
+            if report.checks or report.result is not LinkResult.UNREACHABLE:
+                return report
 
     def _warn_of_downgrade(self) -> None:
         """Once is enough, although every network and every new address reports it."""

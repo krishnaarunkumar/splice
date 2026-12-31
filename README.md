@@ -4,7 +4,7 @@ A multi-network download manager for Linux (final-year MCA project).
 
 **Status:** Splice can find your networks, check a link and download a file over all
 of them at once, from the command line. It can pause and resume a download, also after a
-kill or a restart. The dashboard is not built.
+kill or a restart. A local server offers the same to a dashboard, which is not built yet.
 
 ## Problem
 A computer often has more than one way to reach the internet: Wi-Fi, a cable and
@@ -35,8 +35,8 @@ make build   # web/dist and the dist/splice binary
 uv run splice version
 ```
 
-`make run` starts `splice serve`, which for now reports that the server is not
-built and exits with an error. The binary does not include the dashboard yet.
+`make run` starts `splice serve`, the server for the dashboard. The dashboard itself is not
+built yet, so the server only shows a short page.
 
 ## Networks
 ```sh
@@ -146,6 +146,23 @@ scripts, but a file that may be another one is then kept.
 If no network is connected, Splice waits until one is. A download from a server that
 cannot send parts can only start again from zero.
 
+## The server
+```sh
+uv run splice serve                # on http://127.0.0.1:8080, and open the browser
+uv run splice serve --port 9000 --no-browser
+uv run splice login                # a new login link, while the server runs
+uv run splice logout               # log out every browser; downloads go on
+```
+
+Only programs on your own computer can reach the server, and only a browser that opened a
+login link can use it. A link works once, for 10 minutes. After that the browser stays
+logged in for 30 days. If you need another link, `splice login` prints one. Nothing has to
+stop for that. `splice logout` makes every login and every unused link invalid. The addresses
+of the server are described in [docs/api.md](docs/api.md).
+
+The server runs at most 3 downloads at once. The others wait and start by themselves.
+Ctrl+C and SIGTERM pause all of them and save them first. After the next start you can resume them.
+
 ## Known limits
 - **Very slow networks can waste data:** near the end, a fast network also fetches the
   unfinished pieces of a slower one. When a very slow network joined in a test, 3.5 MB of
@@ -158,7 +175,10 @@ cannot send parts can only start again from zero.
 - **Recognising networks:** Splice knows a phone by its USB serial number, a Wi-Fi by its
   name and an adapter by its MAC address. Two Wi-Fis with the same name count as one. The
   other limits are in [milestone 5](docs/changes/milestone-5.md).
-- **No pause from another terminal:** press Ctrl+C where the download runs.
+- **No pause from another terminal:** press Ctrl+C where the download runs. The server cannot
+  pause a download of a terminal either.
+- **Other local servers:** browsers send the login cookie to every port of 127.0.0.1. Do not
+  open a local server that you do not trust in the same browser.
 - **Links of cancelled downloads** stay in the database, so that `retry` can work.
   `splice remove` deletes them.
 - **A kill while the `.part` file is being created** can leave an empty `.part` file that

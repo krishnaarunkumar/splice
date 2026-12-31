@@ -86,7 +86,7 @@ Changed:
 | `_no_file` | New | Result when no network gets the file | address, checks → `LinkReport` | `_judge` |
 | `invalid_url` | New | Report for a bad address | none → `LinkReport` | `check_link` |
 | `check_network` | New | Checks one network within its time limit; up to three tries since milestone 4 | platform, interface, address, limits → `NetworkCheck` | `check_link`, `Supervisor._serve` (milestone 3) |
-| `check_link` | New | Checks all networks | platform, address → `LinkReport` | `run_check`, `Download._run`, `replace_link` (milestone 4) |
+| `check_link` | New | Checks all networks | platform, address → `LinkReport` | `run_check`, `Download._check_link` (milestone 5), `replace_link` (milestone 4) |
 | `_network_lines` | New | Text for one network | check, address → lines | `format_report` |
 | `format_report` | New | The whole report as text | `LinkReport` → text | `run_check` |
 | `run_check` | New | Runs the check and prints it | platform, address → exit code | `cli.main` |

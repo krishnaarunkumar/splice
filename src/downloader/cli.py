@@ -1,12 +1,12 @@
 """The `splice` command."""
 
 import argparse
-import sys
 from collections.abc import Sequence
 from enum import StrEnum
 from pathlib import Path
 
 from downloader import __version__
+from downloader.api.command import DEFAULT_PORT, run_login, run_logout, run_serve
 from downloader.engine.command import run_get
 from downloader.engine.local_linux import linux_system
 from downloader.engine.manage import (
@@ -31,6 +31,8 @@ class Command(StrEnum):
     CHECK = "check"
     GET = "get"
     LIST = "list"
+    LOGIN = "login"
+    LOGOUT = "logout"
     NETWORKS = "networks"
     REMOVE = "remove"
     REPLACE_LINK = "replace-link"
@@ -44,6 +46,14 @@ def _connections(text: str) -> int:
     number = int(text)
     if not 1 <= number <= MOST_CONNECTIONS:
         raise argparse.ArgumentTypeError(f"use a number from 1 to {MOST_CONNECTIONS}")
+    return number
+
+
+def _port(text: str) -> int:
+    number = int(text)
+    # Lower ones need root.
+    if not 1024 <= number <= 65535:
+        raise argparse.ArgumentTypeError("use a number from 1024 to 65535")
     return number
 
 
@@ -162,6 +172,35 @@ def _add_continue(
     )
 
 
+def _add_serve(
+    subparsers: argparse._SubParsersAction[argparse.ArgumentParser],
+) -> None:
+    serve = subparsers.add_parser(
+        Command.SERVE, help="start the server for the dashboard, on this computer only"
+    )
+    serve.add_argument(
+        "--port",
+        type=_port,
+        default=DEFAULT_PORT,
+        metavar="N",
+        help="listen on this port of 127.0.0.1 (default: %(default)s)",
+    )
+    serve.add_argument(
+        "--no-browser", action="store_true", help="do not open the page in a browser"
+    )
+    serve.add_argument(
+        "--include-virtual",
+        action="store_true",
+        help="also use virtual interfaces, such as those in the test lab",
+    )
+    subparsers.add_parser(
+        Command.LOGIN, help="print a new login link for the running server"
+    )
+    subparsers.add_parser(
+        Command.LOGOUT, help="log out every browser; downloads are not affected"
+    )
+
+
 def _add_manage(
     subparsers: argparse._SubParsersAction[argparse.ArgumentParser],
 ) -> None:
@@ -221,7 +260,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     _add_get(subparsers)
     _add_manage(subparsers)
-    subparsers.add_parser(Command.SERVE, help="start the dashboard (not built yet)")
+    _add_serve(subparsers)
     subparsers.add_parser(Command.VERSION, help="print the version")
     return parser
 
@@ -268,6 +307,9 @@ def main(argv: Sequence[str] | None = None) -> int:
             print(__version__)
             return 0
         case Command.SERVE:
-            # Failing is deliberate: pretending to serve would be fake behaviour.
-            print("The dashboard server is not built yet.", file=sys.stderr)
-            return 1
+            platform = linux_platform(include_virtual=args.include_virtual)
+            return run_serve(platform, local, args.port, browser=not args.no_browser)
+        case Command.LOGIN:
+            return run_login(local)
+        case Command.LOGOUT:
+            return run_logout(local)

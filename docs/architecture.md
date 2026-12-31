@@ -1,17 +1,21 @@
 # Architecture
 
 This is the **planned** design. Today `netif`, `probe`, `engine`, `store`, the command
-line and a placeholder dashboard exist. The commands use these packages directly. The
-server in `api` is being built: `engine/manager.py`, which runs several downloads for
-it, exists already. `engine` also decides which network fetches which piece, and
+line, the server in `api` and a placeholder dashboard exist. The server has login, logout,
+REST endpoints and live updates, but it does not serve the dashboard yet. The
+other commands use the packages directly. `engine` also decides which network fetches which piece, and
 writes the files; `scheduler` is still empty.
 
 ```mermaid
 flowchart LR
     dashboard[React dashboard] <-->|127.0.0.1| api
-    cli[splice command] --> api
+    cli[splice command] --> engine
+    cli -->|serve| api
     subgraph python [Python program, one event loop]
         api --> engine
+        api --> store
+        api --> netif
+        api --> probe
         engine --> probe
         engine --> scheduler
         engine --> store
