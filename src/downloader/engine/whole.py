@@ -74,6 +74,7 @@ class WholeDownload:
         while check := await self._next_network():
             self._used.add(check.interface.identity.key)
             member = await self._members.find(check.interface)
+            await self._members.join([member])
             member.status = NetworkStatus.DOWNLOADING
             member.join()
             try:

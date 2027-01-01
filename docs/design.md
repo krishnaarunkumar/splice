@@ -7,8 +7,8 @@ This is the chosen design for the whole dashboard. The working example is
 Every network pours its own colour of hot glass. When the file is verified, the sun rises behind
 the window and shows a picture that only this file has.
 
-**Where the drama is.** Only the Downloads screen has the church, the glass and the light. All
-other screens use the same colours, fonts and lines on a plain dark page.
+**Where the drama is.** Only the Downloads screen has the window and its light. All other screens have
+the same stone wall, with candlelight from below and a little faint coloured light. They stay calm.
 
 There is no light theme. The night belongs to the idea.
 
@@ -17,7 +17,7 @@ Base colours, as CSS variables:
 
 | Name | Value | Use |
 | --- | --- | --- |
-| `--night` | `#0b0807` | Page |
+| `--night` | `#0b0807` | Behind the wall, and the darkest shade |
 | `--raised` | `#1d1612` | Fields and the selected row on calm screens |
 | `--button` | `#32271f`, hover `#57432f` | Buttons |
 | `--text` | `#f3ecda` | Main text, and the selected button (with text `#17100c`) |
@@ -27,7 +27,8 @@ Base colours, as CSS variables:
 | `--lead` | `#5d4c3c` | Lead and stone around coloured marks |
 | `--warn` | `#ffb52e`, text on it `#221605` | Warnings, errors and keyboard focus |
 
-All normal text has a contrast of at least 10 to 1 on its background.
+Main text has a contrast of at least 9 to 1, and all other text at least 7 to 1. This counts for the brightest
+place of the painted wall behind it. Old data is a little weaker, but never below 4.5 to 1.
 
 Each network has a colour **and a number**, so nobody has to tell colours apart:
 
@@ -38,12 +39,18 @@ Each network has a colour **and a number**, so nobody has to tell colours apart:
 | 3 amber | `#f0a417` | `#b3640d` | `#fad25c` | `#fbeab2` | `#221605` |
 | 4 green | `#189663` | `#0b5641` | `#5bca98` | `#c4edd2` | `#221605` |
 | 5 violet | `#8d45a0` | `#522467` | `#bd87cf` | `#e4ccea` | white |
-| 6 slate | `#6f8a93` | `#3c5059` | `#a5bcc2` | `#d9e4e4` | `#221605` |
+| 6 turquoise | `#2fc3d0` | `#0d6273` | `#7fe3e8` | `#cdf3f4` | `#221605` |
+| unknown: grey | `#85807a` | `#4b4743` | `#b5afa7` | `#e2ded8` | no number |
 
-- The numbers follow the networks of one download, sorted by `id`. The picture then looks the same
-  again in the history.
-- From the seventh network on, the colours start again. The number keeps them apart.
-- A pane that nobody recorded (network 0) is slate and has no number.
+- The server gives each network its number and colour when it joins a download, in the order of joining.
+  Both stay the same until the download ends: also while it is unplugged, and after a refresh, a pause
+  or a restart of the server.
+- In later downloads a network gets the colour that it had last. So number 1 is not always blue. If that colour is
+  taken in the new download, only the network that joins later changes. If both join at once, Splice keeps
+  the colour of the one that it has known longer.
+- From the seventh network on, the colours start again with a pattern in the glass, the stream and the mark:
+  first stripes, then dots, then a net. From the 25th on, only the number tells them apart.
+- Grey is only for panes of a network that nobody knows. It has no number.
 - Red never means "error", because it is the colour of a network. Errors are `--warn` with words.
 
 ## Fonts
@@ -75,7 +82,35 @@ Both are bundled as woff2 files with their licences in `design/fonts/`, so they 
 4. If the space is short, the title becomes smaller first, then all texts.
 5. Simple words, and every result also in words. The picture never is the only message.
 
+## The connection
+The status stands at the top right of every screen, as an icon and a word.
+
+| Word | When | The page says |
+| --- | --- | --- |
+| Connecting | The page was just opened | "Connecting to Splice…", after 0.4 s |
+| Live | Connected | Nothing |
+| Reconnecting | The connection broke | "Connection lost". After 4 s also how to start Splice |
+| Stopped | The server said goodbye | "Splice was stopped", and how to start it |
+| Logged out | The login ended | How to run `splice login`. Nothing of the downloads stays on the page |
+
+- Old data stays, but at 85% strength and with its time. An old speed is never shown.
+- The navigation shows only screens that are finished.
+- **The menu** is right of the status: one button with three lines, called "Menu". It has "Log out", and later also
+  Settings. Log out asks nothing, ends only the login of this browser, stops no download, and leads to the page
+  for "Logged out". If Splice does not answer, the menu says so, and the browser stays logged in.
+- Keyboard: Enter, Space or the down arrow opens it, the arrows move, Enter chooses, Escape and Tab close it.
+- Below 360 px wide, "Live" is only an icon. Every other status keeps its word.
+
 ## The Downloads screen
+
+### Nothing is downloading
+- The church is seen from a few steps back, at night. The window is empty, the moon stands behind it, and its
+  light lies on the floor. Candles burn on both sides.
+- The words: "All is quiet", and how to start a download. Below are the files that are paused, failed or just
+  finished, and then the networks.
+- Its 84 panes stand for no file. They have no numbers and no network colours.
+- On a narrow window the picture is above the text and scrolls away with it.
+- It is painted once for each size of the page. Nothing moves.
 
 ### Panes
 - Pieces lie in rings, in file order, from the middle outwards and clockwise. Any number of pieces fits.
@@ -83,9 +118,20 @@ Both are bundled as woff2 files with their licences in `design/fonts/`, so they 
 - The glass in the pool rises with the bytes that really arrived (`fetching` in [api.md](api.md)). If two
   networks race for a piece, both streams reach it, and the level follows the one that is ahead.
 - A pane is never shown as full before its piece is safe on the disk. Until then the level stops at 95%.
-- With very many pieces, one pane stands for several. Its level is their finished and partial bytes together.
+- With more than 400 pieces, one pane stands for several. The page says for how many. Its level is their finished and partial bytes together.
+- The glass only shows once its stream has reached the pane. So it can be a moment late, but never too early.
 - A piece that came back: a dashed edge in the colour of the network that left it.
 - Checked: a thin golden edge.
+
+### Networks beside the window
+- Every network that joined this download, sorted by number. A row never disappears before the download ends,
+  even if a phone was unplugged before its first piece. It then says "Unplugged", its mark is dark, and its
+  channel cools down and stays empty.
+- Up to two unplugged networks are named in the sentence below the amount. For more it gives their number.
+- Old records have only an interface name, such as `wlan0`, and nobody knows which network that was. Their
+  pieces are one line, "Earlier, network unknown", with an empty grey mark. It has no number, no stream and
+  no speed, and cannot be watched. If such a network is connected and joins now, it gets its own row.
+- Two networks that Splice cannot tell apart, such as two hotspots with the same name, share one row.
 
 ### Streams
 - Every network has its own channel around the window, 3.7% of the window's radius wide. Channels never touch.
@@ -97,18 +143,23 @@ Both are bundled as woff2 files with their licences in `design/fonts/`, so they 
   and its panes get a light edge, and everything else steps back. The same click again, a click beside the
   window, or Escape ends it. Only moving the mouse never changes anything.
 - Tested with 1, 2, 3 and 5 networks. With more than 7, the channels must become narrower:
-  `min(0.037, 0.26 / number)`. **This is not tested yet.**
+  `min(0.037, 0.26 / number)`. Tested with 9. On a narrow window their names are then very short.
 
 ### Endings
 | Ending | Picture | Words |
 | --- | --- | --- |
-| Checksum matches | Full colours, sunlight through the church | "SHA-256 matches", then "Verified." |
-| No checksum given | The same pattern, frosted and pale, with grey light | "Complete. Not verified, because no checksum was given." |
+| Checksum matches | Full colours, sunlight through the church, and the seal | "SHA-256 matches", then "Verified." |
+| No checksum given | The same pattern, frosted and pale, with grey light. No seal | "Complete. No checksum was given, so it could not be compared with the original." |
 | Wrong checksum | **None.** The glass cracks and a third of it falls out | "Wrong checksum. Do not open it.", on `--warn` |
 
 - The SHA-256 of the file chooses the pattern, and the networks and their shares choose the colours.
   The same file with the same shares always gives the same picture.
 - The page gets the SHA-256 only at the end. So it cannot show the picture too early.
+- The shares are whole percents, as the page shows them, and the order of the networks does not matter. All of this
+  is in the database, so the picture is also the same after a restart.
+- **The seal** is a light round stamp with a tick, beside "Verified." It is stamped 3.9 s after the match. Nothing
+  else on the page may look like it.
+- After a wrong checksum the networks are not listed. The box says what to do next.
 - If another algorithm was used, the title names it, such as "SHA-512 matches".
 
 ### Other states
@@ -118,13 +169,31 @@ These follow the same rules, but only `waiting_for_network` is in the example:
 | --- | --- | --- |
 | `queued` | Empty window, no streams | "Waiting for another download to finish." |
 | `checking` | Empty window, no streams | "Checking the link on every network." |
-| `paused` | Panes stay, streams are gone | "Paused. The finished panes are safe." |
+| `verifying` | The panes that were read again get a light edge: gold when comparing, grey without a checksum | "Comparing with your SHA-256 checksum: 42%" or "Reading the file for its fingerprint: 42%", and a progress line |
+| `paused` | Panes stay, streams are gone | "Paused. 92 of 378 MB are safe." |
+| `paused`, but something must be decided | The same | `message` and `action` of the error. Resume asks first |
+| Run by a terminal | Panes, but no streams | "A terminal runs this download, and shows its speed." The buttons are off |
 | `waiting_for_network` | The same | "No network is connected. Connect one to go on." |
 | `failed`, not a wrong checksum | Panes stay, no cracks | `message` and `action` of the error |
-| Size unknown | No panes: one stream into the middle | The amount so far, no percentage |
+| Size unknown | One dark round pane: one stream into the middle, no level | The amount so far, no percentage |
+| Size known, but no pieces | One round pane that fills | As always |
 
 With several downloads, one has the window. The others are calm rows below the list of networks,
-with their name, percentage and a thin line. A click puts one into the window.
+with their name, percentage and a thin line. A click puts one into the window. If nothing runs, "Back to
+all files" leads to the quiet church.
+
+The end of the watched file is always shown, even if others run. After the ending and 6 more seconds the window goes
+to the next running download. A file that was opened by a click stays until the user leaves it. A file that ended
+since the page was opened can be opened again from its row, and then its picture is there at once.
+
+### Buttons of a file
+- Pause, Resume or Retry, and Cancel always stand in the row of a file and below the file in the window. Cancel has
+  no background, so it is quieter.
+- After a click the button says "Pausing…" with a turning mark, and both buttons are off until the server has
+  answered and the new state is there. They keep the focus of the keyboard.
+- Cancel asks first. Retry and Resume ask only if something would be deleted, or if the unfinished file may be
+  another one. The button that changes nothing comes first and has the focus. Escape means the same.
+- If the server says no, its message and next step stand below the buttons.
 
 ## Motion
 | What | Time |
@@ -135,6 +204,8 @@ with their name, percentage and a thin line. A click puts one into the window.
 | A network is unplugged: its glass goes grey and fades | 0.9 s |
 | Sunrise in the window | 2.3 s |
 | Stepping back to see the church | 3.1 s, from 1.5 s after the match |
+| The room wakes up: from the moonlit church to its window | 1.6 s. The glass runs after 1.3 s |
+| Back to the quiet church | 3.1 s, 6 s after the ending. From a finished window only the light changes |
 | Calm screens | 0.15 s, only for hover, opening and closing |
 
 - The full sunlight is only for the ending. During the download only the hot panes give light.
@@ -171,6 +242,21 @@ page code slowed down 3 times. It is not a test on a real old computer.
 
 Firefox with a graphics chip, High, 1366x768: 60 in the download and 58 to 59 in the ending.
 
+The ending of the page itself, in Firefox at 1920x1080 with three networks on the same invisible screen: 57 pictures
+a second at High with the chip and 59 at Low, and 30 without a chip, which is the limit. Single frames took up to
+0.1 s with the chip. Preparing the pictures took up to 0.2 s in one step without a chip, before anything moves.
+
+The page itself, without endings, in Firefox at 1920x1080 with five networks on the same computer. The screen was
+an invisible one, so no display was used:
+
+| Situation | High | Medium | Low |
+| --- | --- | --- | --- |
+| Graphics chip, pictures a second | 54 | 51 | 57 |
+| No chip, limited to 30 | 29 | 29 | 29 |
+
+In the same test the prototype reached 42 to 45 with the chip at High. Download speed with the page open and
+without a chip: 99 MB/s, and 101 MB/s with it closed. Without any network limit: 571 and 617 MB/s.
+
 Before this version, the ending without a chip had 25 frames a second at 1920x1080 and used 86% of a core.
 
 ## Component rules
@@ -186,12 +272,13 @@ Before this version, the ending without a chip had 25 frames a second at 1920x10
 | Status | Always a word. An icon from lucide-react may stand beside it, but never alone |
 | Progress line | 4 px, `--text` on `--line`. No glass and no colour change |
 | Message | Plain text in the page. Errors get a `--warn` line on the left and say what to do next |
-| Empty screen | One sentence and the one button that helps: "No downloads yet." and "Check a link" |
+| Empty screen | One sentence and the one thing that helps. Downloads shows the empty window |
 | Focus | 3 px in `--warn`, on everything that can be reached with the keyboard |
 
 ## The other screens
-They are made for reading and working. They have the page colour `--night`, the same two fonts and the same
-rows. They have no church, no window, no grain, no glow and no moving background.
+They are made for reading and working. They have the same two fonts and the same rows, on the stone wall:
+dark bricks, warm light from the two lower corners, and the soft light of a coloured window at the top right.
+These colours mean nothing. There is no window, and nothing in the background moves.
 
 **Navigation.** Five words in one line at the top: Downloads, Link checker, Networks, History, Settings. The
 current one has a 3 px line in `--text` below it. On a narrow window the line can be scrolled.

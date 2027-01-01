@@ -1,13 +1,15 @@
 """Remember phones, Wi-Fis and adapters, and the daily limit of each one."""
 
 import sqlite3
-from collections.abc import Mapping
+from collections import Counter
+from collections.abc import Container, Iterable, Mapping
+from itertools import count
 
 from downloader.engine.models import ErrorCode
 from downloader.netif.models import NetworkIdentity, NetworkInterface, NetworkType
 from downloader.store.database import Database
 from downloader.store.migrations import StoreError, transaction
-from downloader.store.models import NetworkRecord
+from downloader.store.models import COLORS, NetworkRecord, Seat
 
 
 def _record(row: sqlite3.Row) -> NetworkRecord:
@@ -18,6 +20,53 @@ def _record(row: sqlite3.Row) -> NetworkRecord:
         NetworkType(row["type"]),
         row["daily_limit"],
     )
+
+
+def _seats(connection: sqlite3.Connection, download_id: int) -> dict[int, Seat]:
+    rows = connection.execute(
+        "SELECT * FROM seats WHERE download_id = ? ORDER BY number", (download_id,)
+    )
+    return {row["network_id"]: Seat(row["number"], row["look"]) for row in rows}
+
+
+def choose_look(
+    wanted: int | None, taken: Container[int], others: Mapping[int, int]
+) -> int:
+    """The look that a network had before, or the best one that is still free.
+
+    `taken` are those of the same download. `others` says how many networks outside
+    of it had each look last. They may join later, so theirs are avoided.
+    """
+    if wanted is not None and wanted not in taken:
+        return wanted
+    plain = [look for look in range(COLORS) if look not in taken]
+    if plain:
+        return min(plain, key=lambda look: others.get(look, 0))
+    return next(look for look in count(COLORS) if look not in taken)
+
+
+def _give_seat(connection: sqlite3.Connection, download_id: int, network: int) -> Seat:
+    seats = _seats(connection, download_id)
+    if network in seats:
+        return seats[network]
+    last = {
+        row["id"]: row["look"]
+        for row in connection.execute("SELECT id, look FROM networks")
+    }
+    wanted = last[network]
+    others = Counter(
+        look for other, look in last.items() if other != network and look is not None
+    )
+    look = choose_look(wanted, {seat.look for seat in seats.values()}, others)
+    seat = Seat(len(seats) + 1, look)
+    connection.execute(
+        "INSERT INTO seats (download_id, network_id, number, look) VALUES (?, ?, ?, ?)",
+        (download_id, network, seat.number, seat.look),
+    )
+    # A network that only got a pattern because all colours were taken keeps its own.
+    if wanted is None or seat.pattern == 0:
+        connection.execute("UPDATE networks SET look = ? WHERE id = ?", (look, network))
+    return seat
 
 
 class NetworkStore:
@@ -54,6 +103,26 @@ class NetworkStore:
             return {row["id"]: _record(row) for row in rows}
 
         return await self._database.run(work)
+
+    async def join(self, download_id: int, networks: Iterable[int]) -> dict[int, Seat]:
+        """Give each network its seat in a download, or find the one that it has.
+
+        If two want the same colour, the one that Splice has known longer keeps it.
+        """
+        wanted = sorted(set(networks))
+
+        def work(connection: sqlite3.Connection) -> dict[int, Seat]:
+            with transaction(connection):
+                return {
+                    network: _give_seat(connection, download_id, network)
+                    for network in wanted
+                }
+
+        return await self._database.run(work)
+
+    async def seats(self, download_id: int) -> dict[int, Seat]:
+        """By the number of the network, in the order in which they joined."""
+        return await self._database.run(lambda c: _seats(c, download_id))
 
     async def set_daily_limit(self, network_id: int, limit: int | None) -> None:
         """None means no limit."""

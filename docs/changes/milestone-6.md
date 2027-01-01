@@ -1,7 +1,8 @@
 # Milestone 6: the dashboard
 
-Parts 1 and 2 are built: what the API was missing for the design, and serving the built page. The
-dashboard itself comes next.
+Parts 1 to 5 are built: what the API was missing for the design, serving the built page, the
+development page, the base of the dashboard with its live connection, and the glass window while
+downloading. The endings and the buttons come next.
 
 ## 1. Summary
 Every finished file is now read once more before it gets its final name, also without a checksum.
@@ -11,11 +12,19 @@ updates now also say how many bytes of each running piece have arrived, for ever
 fetches it. `make build` puts the built page into the Python package, and the server shows it to
 logged-in browsers.
 
+`make dev` can now use the API. No Python code was changed for this.
+
+The new command `splice add LINK` gives a download to the running server, so that the page can show it
+live before it has a button for this.
+
+A network now keeps its number and its colour in a download until that ends. Both are in the database, so a
+pause or a restart of the server does not change them.
+
 Between parts 2 and 3, an older bug was fixed: a kill in the last moment could leave an empty file with
 the right name, and the download became `test (1).bin`. Splice no longer creates an empty file.
 
 ## 2. Files
-All are in `src/downloader/`. `api/static.py` is new, and the others were changed.
+All are in `src/downloader/`. `api/static.py` and `api/add.py` are new, and the others were changed.
 
 | File | Why |
 | --- | --- |
@@ -31,16 +40,19 @@ All are in `src/downloader/`. `api/static.py` is new, and the others were change
 | `engine/states.py` | Only a comment: when `completed` can follow `downloading` |
 | `store/migrations.py` | Migration 4: `sha256`, `checksum_result` and `completed_at` |
 | `store/models.py`, `store/downloads.py` | Keep and load these three |
+| `store/migrations.py`, `store/models.py`, `store/networks.py` | Migration 5: the seat of each network in a download, and the colour that a network had last |
+| `engine/member.py`, `engine/downloader.py`, `engine/supervisor.py`, `engine/whole.py` | A network gets its seat when it joins, before its first piece |
 | `api/output.py`, `api/routes.py`, `api/updates.py` | Send the new fields |
 | `api/static.py` | Finds and loads the built dashboard |
-| `api/page.py`, `api/server.py` | Serve it |
+| `api/page.py`, `api/server.py` | Serve it. The short pages for strangers explain the login in steps and have a style |
+| `api/add.py`, `cli.py` | The command `splice add` |
 | `api/access.py` | The security policy allows the files of the page, and nothing else |
 
 `Makefile` copies `web/dist` to `static/`, and builds a wheel and the binary with it. `.gitignore` leaves
-this copy out.
+this copy out. `web/vite.config.ts` passes the API calls of the development page to the server.
 
-Tests: `test_fingerprint.py`, `test_piece_progress.py`, `test_static.py` and `test_kill_steps.py` (with its
-program `kill_steps.py`) are new. `Dashboard`, the page of the tests,
+Tests: `test_fingerprint.py`, `test_piece_progress.py`, `test_static.py`, `test_dev_page.py`, `test_add_command.py`
+and `test_kill_steps.py` (with its program `kill_steps.py`) are new. `Dashboard`, the page of the tests,
 moved from `test_live.py` to `api_fakes.py`. Documents: `api.md`, `design.md`, `README.md` and the older
 milestone files that named changed functions.
 
@@ -79,7 +91,16 @@ Removed: `remove_placeholder`.
 ### `engine/downloader.py`, `engine/whole.py`, `engine/manager.py` and `engine/command.py`
 | Name | New or changed | What it does | Input → output | Called by |
 | --- | --- | --- | --- | --- |
+| `Members` | Changed | Is made with the `NetworkStore` and the ID of the download | - | `Download`, `restore_members` |
+| `Members.restore` | Changed, now async | Adds all networks of earlier runs, also those with a seat but no usage | list of `Usage` | `restore_members` |
+| `Members.join` | New | Gives a seat to each member that has none | members | `Download._take_part`, `Supervisor._apply`, `WholeDownload.run` |
+| `Members.keep_only` | New | Removes the members that take no part. One with a seat stays | members | `Download._take_part` |
+| `Member` (dataclass) | Changed | New field `seat` | - | `Members` |
+| `Download._take_part` | New | Says which networks may work on the file, and lets them join | members, connected members | `_in_pieces`, `_in_one_go` |
+| `Supervisor._apply`, `WholeDownload.run` | Changed | A network that is connected later joins at once | as before | as before |
 | `Progress` (dataclass) | Changed | New field `has_checksum` | - | `Download.progress`, `format_progress` |
+| `NetworkProgress` (dataclass) | Changed | New fields `recognised` (false if only the interface name is known) and `seat` | - | `progress_of`, `_progress_fields` |
+| `progress_of` | Changed | Fills both | as before | as before |
 | `Download.piece_map` | Changed, was `pieces` | Also the piece size and the progress | none → `PieceMap` | `DownloadManager.piece_map` |
 | `Download._in_one_go` | Changed | Records the complete file as one piece | report, link, members → path | `_run` |
 | `Download._complete` | Changed | Always reads the file, then publishes it | part → path | `_in_pieces`, `_in_one_go`, `_finish_without_network` |
@@ -94,6 +115,12 @@ Removed: `remove_placeholder`.
 | --- | --- | --- | --- | --- |
 | `ChecksumResult` (enum) | New | `matches`, `wrong`, `not_given` | - | `DownloadRecord`, `DownloadStore` |
 | `DownloadRecord` (dataclass) | Changed | New fields `sha256`, `checksum_result`, `completed_at` | - | `_record` |
+| `Seat` (dataclass) | New | `number` and `look` of a network in one download. `color` and `pattern` are made from `look` | - | `NetworkStore`, `Member` |
+| `_seats` | New | Reads the seats of a download | connection, ID → seats by network | `NetworkStore.seats`, `_give_seat` |
+| `choose_look` | New | The last look of the network if it is free. Otherwise the free colour that the fewest others had last, and then a pattern | wanted look, taken looks, looks of others → look | `_give_seat` |
+| `_give_seat` | New | Finds the seat of a network, or makes the next one | connection, ID, network → `Seat` | `NetworkStore.join` |
+| `NetworkStore.join` | New | Gives seats to several networks in one transaction, the longest known first | ID, networks → seats by network | `Members.join` |
+| `NetworkStore.seats` | New | All seats of a download | ID → seats by network | `Members.restore` |
 | `_now` | New | The time in UTC as text | none → text | `add`, `complete` |
 | `DownloadStore.change_state` | Changed | Records `wrong` with that error, and clears the result with every other change | ID, state, error, code | as before |
 | `DownloadStore.record_as_one_piece` | New | Gives a file that came in one go its size and one piece | ID, size, network | `Download._in_one_go` |
@@ -105,6 +132,7 @@ Removed: `remove_placeholder`.
 | Name | New or changed | What it does | Input → output | Called by |
 | --- | --- | --- | --- | --- |
 | `download_fields` | Changed | Three new fields. `sha256` only if completed | `DownloadView` → JSON | as before |
+| `_progress_fields` | Changed | Also sends `recognised`, `number`, `color` and `pattern` for each network of a download | as before | as before |
 | `map_fields` | New | `piece_count`, `piece_size` and `fetching` | `PieceMap` → JSON | `Routes.show`, `LiveUpdates._show` |
 | `Routes.show`, `LiveUpdates._show` | Changed | Use `map_fields` | as before | as before |
 | `StaticFile`, `StaticFiles` (dataclasses) | New | One file with its type; the page and its files by name | - | `load_static`, `Pages` |
@@ -113,8 +141,22 @@ Removed: `remove_placeholder`.
 | `open_server` | Changed | Loads the page in a worker thread. `dashboard` is another folder, for tests | as before | as before |
 | `Pages` | Changed | Also gets the `StaticFiles` | access, live, files | `open_server` |
 | `Pages.home` | Changed | The dashboard, or how to log in, or how to build it | request → page | `GET /` |
+| `Pages.style` | New | The style of the short pages, without login | request → CSS | `GET /login.css` |
 | `Pages.asset` | New | One script, style or font | request → file | `GET /assets/{name}` |
 | `_file` | New | A reply with the right type | `StaticFile` → reply | `home`, `asset` |
+| `running_port` | New, a part of `new_link` | The port of the server in another terminal, or an error that says how to start it | local → port | `new_link`, `_logged_in` |
+| `new_link` | Changed | Uses `running_port` | as before | as before |
+| `AddRequest` (dataclass) | New | What `splice add` was asked for. `None` means the settings of the server | - | `main`, `add_download` |
+| `AddRequest.body` | New | The same as the JSON of the API. The folder becomes a full path | none → JSON | `add_download` |
+| `_logged_in` | New | A login of its own, which ends after the request | local → HTTP session | `add_download` |
+| `add_download` | New | Sends `POST /api/downloads` and explains a refusal | local, request → ID | `_add` |
+| `_add`, `run_add` | New | Print the ID; give the exit code | local, request → exit code | `run_add`; `main` |
+
+### `cli.py`
+| Name | New or changed | What it does | Input → output | Called by |
+| --- | --- | --- | --- | --- |
+| `Command.ADD`, `_add_add` | New | The command and its options | parsers | `build_parser` |
+| `main` | Changed | Calls `run_add` | as before | as before |
 
 **Tests**
 - `test_fingerprint.py`: every algorithm and none, a wrong checksum, what a page sees meanwhile,
@@ -126,7 +168,12 @@ Removed: `remove_placeholder`.
 - `test_kill_steps.py`: a real process is killed before and after every step of finishing, for both ways of
   renaming, and once more while it continues. Each case also runs with a user who takes the name after the
   kill. Another test fails if a new step is missing in the list.
-- New cases in `test_pieces.py`, `test_store.py`, `test_resume.py`, `test_storage.py` and
+- `test_dev_page.py`: the real Vite in front of a real server. Its page can read, change and listen. Other
+  sites, addresses that look alike, outside names and strangers are refused, and the server itself still
+  refuses the address of Vite.
+- `test_add_command.py`: the server downloads what the command sends, its login stops working at once and the
+  page stays logged in, refusals are explained, and a missing server.
+- New cases in `test_api.py`, `test_pieces.py`, `test_store.py`, `test_resume.py`, `test_storage.py` and
   `test_get_command.py`.
 
 ## 4. Flow
@@ -154,13 +201,47 @@ Removed: `remove_placeholder`.
    together.
 3. `_download_changes` sends `fetching` if it is not the same as before.
 
+**A network joins a download**
+1. `Members.find` gives the member of the connected network, as before.
+2. `Members.join` calls `NetworkStore.join`. In one transaction, `_give_seat` looks for the seat of this network.
+   If there is none, it takes the next number, and `choose_look` chooses the colour.
+3. Only then the network asks for pieces. If it is unplugged now, its member stays, as `disconnected`.
+4. After a pause or a restart, `restore_members` loads the usage and `Members.restore` adds the seats.
+
 **The page**
 1. `make build` runs Vite, copies its files into the package and then builds the wheel and the binary.
 2. `open_server` calls `load_static` with `built_folder` in a worker thread, before anything else starts.
 3. `Pages.home` sends the page to a logged-in browser. This asks for its files, and `Pages.asset` finds
    them by name.
 
+**The development page**
+1. The browser sends its login cookie to Vite too, because cookies do not belong to one port.
+2. Vite compares `Host` and `Origin` with its own address. Only if they are exactly the same, it replaces
+   them with the address of the server.
+3. `Access.check` in the server checks the request as always.
+
+**`splice add`**
+1. `add_download` opens `_logged_in`. This calls `running_port`, and makes a cookie with `LoginStore.new_session`.
+2. It sends `POST /api/downloads` with this cookie and the address of the server as `Origin`. So `Access.check`
+   treats it like the page.
+3. When the request is over, `LoginStore.log_out` makes the cookie invalid, also after an error.
+
 ## 5. Decisions
+- **The server chooses the colours, not the page.** Only so every page shows the same, also after a restart.
+- **One number, `look`, for colour and pattern.** So the database can make sure that no two networks of one
+  download look the same.
+- **A network that was asked for the link has joined,** even if the server refused it. Its row would otherwise
+  appear and disappear.
+- **Old records get no seat.** They have only an interface name, and nobody knows which network it was.
+- **If a colour is taken, the network that joins later changes, and keeps the new one.** So the same two do not meet
+  with the same colour again. A pattern is not kept if the network had a plain colour before.
+- **`splice add` uses the normal API.** It may do this because it can read the database of the user, as
+  `splice login` does. So the server has no second way in that could be left open.
+- **The style of the login pages is public** (`/login.css`), because a stranger has no cookie for the other
+  files. It is a fixed text and shows nothing. A style inside the HTML would need a weaker security policy.
+- **The exception for development is in Vite, not in the server.** So no setting of the real app can be left
+  open by mistake. The options of Vite for this (`changeOrigin`, `rewriteWsOrigin`) would rewrite the
+  address of every site, and then any website could use Splice while `make dev` runs.
 - **The page is kept in memory.** It has less than a megabyte. A name that was not loaded cannot be read,
   so there is no path to check. A new build needs a restart of the server.
 - **Its files need the login too,** because there is no reason to make an exception. The pages for

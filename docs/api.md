@@ -9,7 +9,9 @@ In the tables, `?` marks a field that may be left out. An unknown field is an er
 - `Host` must be `127.0.0.1` or `localhost`, with the port of the server.
 - Requests that change something need an `Origin` that matches `Host`, such as
   `http://127.0.0.1:8080`. Browsers add it by themselves.
-- Everything except `/` and `/login` needs the login cookie.
+  The page of `make dev` has another port. Vite changes its `Host` and `Origin` to those of the server,
+  and no others. The server itself has no exception for it.
+- Everything except `/`, `/login` and `/login.css` needs the login cookie.
 - All headers together, with the cookies, may have at most 64 KB.
 - A body must be JSON, with `Content-Type: application/json`, and at most 64 KB.
 
@@ -134,8 +136,8 @@ The result codes are explained in the [README](../README.md#checking-a-link).
  "completed_at": null, "chosen_networks": null, "connections": 2, "checksum": null,
  "checksum_result": null, "sha256": null,
  "done_bytes": 900, "total_bytes": null, "speed": 1200, "verified_bytes": null,
- "networks": [{"id": 1, "label": "Home", "name": "wlan0", "type": "Wi-Fi",
-               "status": "downloading", "note": null, "speed": 1200, "average_speed": 1100,
+ "networks": [{"id": 1, "label": "Home", "recognised": true, "number": 1, "color": 0, "pattern": 0,
+               "name": "wlan0", "type": "Wi-Fi", "status": "downloading", "note": null, "speed": 1200, "average_speed": 1100,
                "bytes_used": 950, "saved_bytes": 900, "extra_bytes": 50, "pieces": 1}],
  "messages": [], "error": null}
 ```
@@ -154,6 +156,11 @@ The result codes are explained in the [README](../README.md#checking-a-link).
   these fields existed have `null` in all three.
 - The query of a link can hold a token, so it is always shown as `?...`.
 - `in_terminal` is `true` if `splice get` runs it. Only that terminal can pause it, and `speed` is `null`.
+- `networks` of a download also holds networks of earlier runs, connected or not. `recognised` means the
+  same as in the list of networks.
+- `number`, `color` and `pattern` say how this download shows a network. It gets them when it joins, and they
+  never change for this download. `number` counts from 1. `color` is 0 to 5, and `pattern` is 0 for plain glass. They
+  are `null` if it never joined: such old records have only an interface name.
 - `error` has `code`, `message` and `action`, like every error. `status` of a network is `null`
   while the download does not run.
 

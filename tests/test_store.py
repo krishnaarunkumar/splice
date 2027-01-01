@@ -23,7 +23,14 @@ from downloader.store.downloads import DownloadStore
 from downloader.store.locks import pause_interrupted
 from downloader.store.locks_linux import FileLocks
 from downloader.store.migrations import MIGRATIONS, StoreError, migrate
-from downloader.store.models import UNKNOWN_NETWORK, PartRecord, Usage
+from downloader.store.models import (
+    COLORS,
+    UNKNOWN_NETWORK,
+    PartRecord,
+    Seat,
+    Usage,
+)
+from downloader.store.networks import choose_look
 from downloader.store.settings import Settings, SettingsStore
 
 URL = "https://example.com/file.iso?token=secret"
@@ -377,6 +384,107 @@ async def test_limit_follows_a_phone_to_another_name(store: DownloadStore) -> No
     assert (other.id, other.name, other.daily_limit) == (3, "wlan0", None)
     await store.networks.set_daily_limit(2, None)
     assert (await store.networks.all())[2].daily_limit is None
+
+
+async def many_networks(store: DownloadStore, count: int) -> list[int]:
+    return [
+        (
+            await store.networks.remember(
+                dataclasses.replace(
+                    WLAN, known_as=NetworkIdentity(f"wifi:{number}", str(number))
+                )
+            )
+        ).id
+        for number in range(count)
+    ]
+
+
+async def test_a_network_keeps_its_seat(path: Path, tmp_path: Path) -> None:
+    async with open_database(path) as database:
+        store = await store_with_networks(database)
+        number = (await store.add(DownloadRequest(URL, tmp_path))).id
+        assert await store.networks.join(number, [2]) == {2: Seat(1, 0)}
+        # The older one joins later, and takes nothing away.
+        assert await store.networks.join(number, [1, 2]) == {
+            1: Seat(2, 1),
+            2: Seat(1, 0),
+        }
+    async with open_database(path) as database:
+        store = DownloadStore(database)
+        expected = {2: Seat(1, 0), 1: Seat(2, 1)}
+        assert await store.networks.seats(number) == expected
+        await store.remove(number)
+        assert await store.networks.seats(number) == {}
+
+
+async def test_a_network_has_the_same_colour_in_later_downloads(
+    store: DownloadStore, tmp_path: Path
+) -> None:
+    first = (await store.add(DownloadRequest(URL, tmp_path))).id
+    await store.networks.join(first, [1, 2])
+    second = (await store.add(DownloadRequest(URL, tmp_path))).id
+    # Alone it is number 1, but still red.
+    assert await store.networks.join(second, [2]) == {2: Seat(1, 1)}
+
+
+async def test_only_the_new_one_changes_if_two_want_a_colour(
+    store: DownloadStore, database: Database, tmp_path: Path
+) -> None:
+    await database.run(lambda c: c.execute("UPDATE networks SET look = 3"))
+    first = (await store.add(DownloadRequest(URL, tmp_path))).id
+    assert await store.networks.join(first, [2, 1]) == {1: Seat(1, 3), 2: Seat(2, 0)}
+    # From now on they are different, so it happens only once.
+    second = (await store.add(DownloadRequest(URL, tmp_path))).id
+    assert await store.networks.join(second, [2]) == {2: Seat(1, 0)}
+    assert await store.networks.join(second, [1]) == {1: Seat(2, 3)}
+
+
+async def test_more_networks_than_colours(store: DownloadStore, tmp_path: Path) -> None:
+    networks = await many_networks(store, 2 * COLORS + 1)
+    number = (await store.add(DownloadRequest(URL, tmp_path))).id
+    seats = list((await store.networks.join(number, networks)).values())
+    assert [seat.number for seat in seats] == list(range(1, 2 * COLORS + 2))
+    looks = [(seat.color, seat.pattern) for seat in seats]
+    assert len(set(looks)) == len(looks)
+    assert [pattern for _, pattern in looks] == [0] * COLORS + [1] * COLORS + [2]
+
+
+def test_choosing_a_look() -> None:
+    assert choose_look(4, {0, 1}, {}) == 4
+    # Taken, so it gets the free colour that the fewest others want.
+    assert choose_look(0, {0, 1}, {2: 2, 3: 1, 4: 1, 5: 1}) == 3
+    assert choose_look(None, set(range(COLORS)), {}) == COLORS
+
+
+def test_seats_of_downloads_from_before_there_were_seats() -> None:
+    with closing(sqlite3.connect(":memory:", autocommit=True)) as connection:
+        migrate(connection, MIGRATIONS[:4])
+        for statement in (
+            "INSERT INTO networks (key, label, recognised, name, type) VALUES"
+            " ('name:wlan0', 'wlan0', 0, 'wlan0', 'Wi-Fi')",
+            *(
+                "INSERT INTO networks (key, label, recognised, name, type) VALUES"
+                f" ('wifi:{number}', '{number}', 1, 'wlan0', 'Wi-Fi')"
+                for number in range(7)
+            ),
+            "INSERT INTO downloads (id, created_at, state, url, folder, connections)"
+            " VALUES (1, 'now', 'paused', 'https://a/b', x'2f', 2),"
+            " (2, 'now', 'paused', 'https://a/c', x'2f', 2)",
+            # The unknown one, and two that have their own colours.
+            "INSERT INTO usage VALUES (1, 1, '2026-12-28', 1, 1, 0, 1, 1.0),"
+            " (1, 3, '2026-12-28', 1, 1, 0, 1, 1.0),"
+            " (1, 3, '2026-12-29', 1, 1, 0, 1, 1.0),"
+            " (1, 5, '2026-12-28', 1, 1, 0, 1, 1.0),"
+            # The first and the seventh would both be blue.
+            " (2, 2, '2026-12-28', 1, 1, 0, 1, 1.0),"
+            " (2, 8, '2026-12-28', 1, 1, 0, 1, 1.0)",
+        ):
+            connection.execute(statement)
+        migrate(connection)
+        looks = connection.execute("SELECT look FROM networks ORDER BY id").fetchall()
+        assert [look for (look,) in looks] == [None, 0, 1, 2, 3, 4, 5, 0]
+        found = connection.execute("SELECT * FROM seats ORDER BY 1, 2").fetchall()
+        assert found == [(1, 3, 1, 1), (1, 5, 2, 3), (2, 2, 1, 0), (2, 8, 2, 1)]
 
 
 async def test_wrong_limits(store: DownloadStore) -> None:

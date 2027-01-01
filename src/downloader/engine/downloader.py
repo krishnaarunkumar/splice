@@ -68,7 +68,7 @@ from downloader.probe.models import (
 from downloader.probe.verdict import DOWNLOADABLE, downgrade_warning, failed_networks
 from downloader.store.downloads import DownloadStore
 from downloader.store.migrations import StoreError
-from downloader.store.models import DownloadRecord, PartRecord
+from downloader.store.models import DownloadRecord, PartRecord, Seat
 
 
 class LinkRefusedError(DownloadError):
@@ -109,6 +109,10 @@ class NetworkProgress:
     saved_bytes: int
     extra_bytes: int
     average_speed: float
+    # False if only its interface name is known, such as in old records.
+    recognised: bool = True
+    # Its number and colour in this download. None if it never joined.
+    seat: Seat | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -138,15 +142,15 @@ def progress_of(member: Member) -> NetworkProgress:
         stats.saved_bytes,
         stats.extra_bytes,
         member.average_speed(),
+        network.identity.recognised,
+        member.seat,
     )
 
 
 async def restore_members(store: DownloadStore, record: DownloadRecord) -> Members:
     """The networks of all earlier runs, with what each one did."""
-    members = Members(store.networks.remember)
-    networks = await store.networks.all()
-    for usage in await store.usage(record.id):
-        members.restore(networks[usage.network], usage)
+    members = Members(store.networks, record.id)
+    await members.restore(await store.usage(record.id))
     return members
 
 
@@ -232,7 +236,7 @@ class Download:
         self._disk = disk
         self._limits = limits or Limits()
         self._tell = tell
-        self._members = Members(store.networks.remember)
+        self._members = Members(store.networks, record.id)
         self._board: PieceBoard | None = None
         self._piece_size: int | None = None
         self._total: int | None = None
@@ -476,11 +480,12 @@ class Download:
         assert version.size is not None
         size = self._total = version.size
         platform = self._platform
+        taking_part = members
         if report.reason is SingleReason.FILE_DIFFERS:
             name = checks[0].interface_name
             self._tell(f"{report.explanation} Using only {name}.")
             platform = only_networks(platform, (name,))
-            self._members.all = [item for item in members if item.name == name]
+            taking_part = [item for item in members if item.name == name]
         elif (chosen := self._request.networks) and len(chosen) == 1:
             # Others may be connected, so do not say that this is the only one.
             self._tell(f"Using only {chosen[0]}, as you chose.")
@@ -488,6 +493,7 @@ class Download:
             check.unfinished for check in report.checks
         ):
             self._tell(report.explanation)
+        await self._take_part(taking_part, members)
 
         connections = self._request.connections
         piece_size = existing.part.piece_size if existing else None
@@ -530,6 +536,17 @@ class Download:
             # The last piece can be saved just after the last network was lost.
             await self._set_waiting(False)
             return await self._complete(part)
+
+    async def _take_part(
+        self, members: Sequence[Member], connected: Sequence[Member]
+    ) -> None:
+        self._members.keep_only(members)
+        for member in connected:
+            if member not in members:
+                # Seen only if it joined in an earlier run.
+                member.status = NetworkStatus.STOPPED
+                member.note = "It is not used for this file"
+        await self._members.join(members)
 
     def _open_part(
         self, name: str, version: FileVersion, piece_size: int | None
@@ -610,7 +627,9 @@ class Download:
         assert first is not None
         self._total = first.size
         usable = {check.interface_name for check in checks}
-        self._members.all = [item for item in members if item.name in usable]
+        await self._take_part(
+            [item for item in members if item.name in usable], members
+        )
         self._tell(
             f"{report.explanation} Downloading it normally over one network: "
             f"{checks[0].interface_name}."

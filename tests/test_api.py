@@ -13,6 +13,7 @@ from engine_fakes import FileServer, is_check, random_file
 from fakes import FakeNetworks
 from link_fakes import SourceAddressBinder, networks
 
+from downloader.api.add import AddRequest, add_download
 from downloader.api.output import piece_runs
 from downloader.api.server import ServerError, new_link, open_server
 from downloader.engine.actions import hold_or_refuse
@@ -439,6 +440,59 @@ async def test_unexpected_error_hides_its_text(
 
 
 # --- networks, limits, link check and settings ------------------------------------
+
+
+async def test_a_download_says_which_networks_have_an_identity(tmp_path: Path) -> None:
+    platform = networks(2)
+    source = platform.network_source
+    assert isinstance(source, FakeNetworks)
+    phone = NetworkIdentity("usb:hash", "Phone")
+    source.interfaces[1] = replace(source.interfaces[1], known_as=phone)
+    async with browsing(tmp_path, FileServer(random_file()), platform) as browser:
+        number = await add_download(
+            linux_system(tmp_path / "state"),
+            AddRequest(f"{browser.files}/a", browser.folder),
+        )
+        found = await browser.until_state(number, "completed")
+    known = {item["label"]: item["recognised"] for item in found["networks"]}
+    assert known == {"net0": False, "Phone": True}
+
+
+async def test_numbers_and_colours_after_a_restart_of_the_server(
+    tmp_path: Path,
+) -> None:
+    platform = networks(2)
+    source = platform.network_source
+    assert isinstance(source, FakeNetworks)
+    phone = source.interfaces[1]
+
+    def places(found: Json) -> dict[str, tuple[int, int, int]]:
+        return {
+            item["label"]: (item["number"], item["color"], item["pattern"])
+            for item in found["networks"]
+        }
+
+    async def trick(request: web.Request, network: int) -> web.StreamResponse | None:
+        if network == 1 and not is_check(request):
+            await asyncio.sleep(30)
+        return None
+
+    server = FileServer(random_file(), trick, pause={0: 0.02})
+    async with browsing(tmp_path, server, platform) as browser:
+        number = (await browser.add())["id"]
+        # The phone has joined, but it is unplugged before it brings anything.
+        before = await browser.until(number, lambda found: found["done_bytes"] > 0)
+        assert places(before) == {"net0": (1, 0, 0), "net1": (2, 1, 0)}
+        source.interfaces.remove(phone)
+        await browser.until(
+            number,
+            lambda found: "disconnected" in [n["status"] for n in found["networks"]],
+        )
+        await browser.ask("POST", f"/api/downloads/{number}/pause")
+    async with browsing(tmp_path, server, platform) as browser:
+        after = await browser.ask("GET", f"/api/downloads/{number}")
+        assert places(after) == places(before)
+        assert [item["pieces"] for item in after["networks"]][1] == 0
 
 
 async def test_limit_follows_a_phone_to_another_name(tmp_path: Path) -> None:

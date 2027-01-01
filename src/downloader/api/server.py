@@ -186,16 +186,23 @@ async def open_server(
                             await updates.finish()
 
 
-async def new_link(local: LocalSystem) -> str:
-    """A link to the server that is running in another terminal."""
+async def running_port(local: LocalSystem) -> int:
+    """Where the server of another terminal listens."""
     async with hold(local.locks, SERVER_LOCK) as free:
         if free:
             raise ServerError("Splice is not running. Start it with `splice serve`.")
     async with open_store(local) as store:
         port = await store.settings.get(PORT_SETTING)
-        if port is None:
-            raise ServerError("Splice is still starting. Try again in a moment.")
-        return await login_link(store, int(port))
+    if port is None:
+        raise ServerError("Splice is still starting. Try again in a moment.")
+    return int(port)
+
+
+async def new_link(local: LocalSystem) -> str:
+    """A link to the server that is running in another terminal."""
+    port = await running_port(local)
+    async with open_store(local) as store:
+        return await login_link(store, port)
 
 
 async def log_out_all(local: LocalSystem) -> None:

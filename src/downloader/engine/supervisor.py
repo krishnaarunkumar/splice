@@ -78,6 +78,8 @@ class Supervisor:
         for interface in changes.added:
             taken = [member for _, member in self._connected.values()]
             member = await self._members.find(interface, taken)
+            # Before its first piece. It keeps its number if it is unplugged now.
+            await self._members.join([member])
             self._connected[interface.name] = interface, member
             member.refused = False
             member.status, member.note = NetworkStatus.CHECKING, None

@@ -150,8 +150,49 @@ _FOURTH = (
     "ALTER TABLE downloads ADD COLUMN completed_at TEXT",
 )
 
+# The number and the colour of each network in a download. `look` of a network is the
+# one that it had last, so that a later download can use it again. Networks without an
+# identity get no seat here, because nobody knows which network wlan0 was.
+_FIFTH = (
+    "ALTER TABLE networks ADD COLUMN look INTEGER",
+    """
+    CREATE TABLE seats (
+        download_id INTEGER NOT NULL REFERENCES downloads (id) ON DELETE CASCADE,
+        network_id INTEGER NOT NULL REFERENCES networks (id),
+        number INTEGER NOT NULL,
+        look INTEGER NOT NULL,
+        PRIMARY KEY (download_id, network_id),
+        UNIQUE (download_id, number),
+        UNIQUE (download_id, look)
+    ) STRICT, WITHOUT ROWID
+    """,
+    # The 6 is the number of colours at the time of this step.
+    """
+    UPDATE networks SET look = (
+        SELECT COUNT(*) FROM networks AS older
+        WHERE older.recognised AND older.id < networks.id
+    ) % 6 WHERE recognised
+    """,
+    # With more than six networks two could have the same look, so then all of this
+    # download are counted through. Otherwise each one gets its own.
+    """
+    INSERT INTO seats
+    SELECT download_id, network_id, number,
+           CASE WHEN MAX(same) OVER (PARTITION BY download_id) > 1
+                THEN number - 1 ELSE look END
+    FROM (
+        SELECT download_id, network_id, look,
+               ROW_NUMBER() OVER (PARTITION BY download_id ORDER BY network_id)
+                   AS number,
+               COUNT(*) OVER (PARTITION BY download_id, look) AS same
+        FROM (SELECT DISTINCT download_id, network_id FROM usage)
+        JOIN networks ON networks.id = network_id WHERE recognised
+    )
+    """,
+)
+
 # Migration 1 is the first item. Add new ones at the end.
-MIGRATIONS: Sequence[Sequence[str]] = (_FIRST, _SECOND, _THIRD, _FOURTH)
+MIGRATIONS: Sequence[Sequence[str]] = (_FIRST, _SECOND, _THIRD, _FOURTH, _FIFTH)
 
 
 @contextmanager

@@ -6,6 +6,7 @@ from enum import StrEnum
 from pathlib import Path
 
 from downloader import __version__
+from downloader.api.add import AddRequest, run_add
 from downloader.api.command import DEFAULT_PORT, run_login, run_logout, run_serve
 from downloader.engine.command import run_get
 from downloader.engine.local_linux import linux_system
@@ -27,6 +28,7 @@ from downloader.store.database import default_state_folder
 
 
 class Command(StrEnum):
+    ADD = "add"
     CANCEL = "cancel"
     CHECK = "check"
     GET = "get"
@@ -110,6 +112,30 @@ def _add_get(subparsers: argparse._SubParsersAction[argparse.ArgumentParser]) ->
         "--include-virtual",
         action="store_true",
         help="also use virtual interfaces, such as those in the test lab",
+    )
+
+
+def _add_add(subparsers: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
+    add = subparsers.add_parser(
+        Command.ADD, help="give a download to the running server, and watch it there"
+    )
+    add.add_argument("url", help="an http or https link to a file")
+    add.add_argument(
+        "--folder",
+        type=Path,
+        help="where to save the file (default: the folder in the settings)",
+    )
+    add.add_argument(
+        "--networks",
+        type=_network_names,
+        metavar="NAMES",
+        help="use only these, such as wlan0,usb0 (default: all networks)",
+    )
+    add.add_argument(
+        "--checksum",
+        type=_checksum,
+        metavar="SUM",
+        help="verify the file: sha256:<hex>, sha512:, sha1: or md5:",
     )
 
 
@@ -259,6 +285,7 @@ def build_parser() -> argparse.ArgumentParser:
         help="also use virtual interfaces, such as those in the test lab",
     )
     _add_get(subparsers)
+    _add_add(subparsers)
     _add_manage(subparsers)
     _add_serve(subparsers)
     subparsers.add_parser(Command.VERSION, help="print the version")
@@ -269,6 +296,11 @@ def main(argv: Sequence[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
     local = linux_system(default_state_folder())
     match Command(args.command):
+        case Command.ADD:
+            return run_add(
+                local,
+                AddRequest(args.url, args.folder, args.networks, args.checksum),
+            )
         case Command.CHECK:
             platform = linux_platform(include_virtual=args.include_virtual)
             return run_check(platform, args.url)

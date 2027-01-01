@@ -1,14 +1,15 @@
 """What the engine remembers about one network, also while it is away."""
 
 import time
-from collections.abc import Awaitable, Callable, Collection
+from collections.abc import Collection, Iterable, Mapping
 from dataclasses import dataclass, field
 from enum import StrEnum
 
 from downloader.engine.models import Limits
 from downloader.engine.stats import NetworkStats
 from downloader.netif.models import NetworkInterface
-from downloader.store.models import NetworkRecord, Usage
+from downloader.store.models import NetworkRecord, Seat, Usage
+from downloader.store.networks import NetworkStore
 
 
 class NetworkStatus(StrEnum):
@@ -24,6 +25,8 @@ class NetworkStatus(StrEnum):
 class Member:
     network: NetworkRecord
     stats: NetworkStats = field(default_factory=NetworkStats)
+    # None if it never joined, such as in old records that have only a name.
+    seat: Seat | None = None
     status: NetworkStatus = NetworkStatus.CHECKING
     # Why it is not downloading.
     note: str | None = None
@@ -99,21 +102,53 @@ class Member:
 class Members:
     """Every network that takes part in one download, or did so earlier."""
 
-    def __init__(
-        self, remember: Callable[[NetworkInterface], Awaitable[NetworkRecord]]
-    ) -> None:
-        self._remember = remember
+    def __init__(self, networks: NetworkStore, download_id: int) -> None:
+        self._networks = networks
+        self._download_id = download_id
         self.all: list[Member] = []
 
-    def restore(self, network: NetworkRecord, usage: Usage) -> None:
-        """Add a network of an earlier run. It may have usage on several days."""
-        for member in self.all:
-            if member.id == network.id:
-                break
-        else:
-            member = Member(network, status=NetworkStatus.DISCONNECTED)
-            self.all.append(member)
-        member.restore(usage)
+    async def restore(self, usages: Iterable[Usage]) -> None:
+        """Add the networks of earlier runs. One may have usage on several days."""
+        networks = await self._networks.all()
+        seats = await self._networks.seats(self._download_id)
+        found: dict[int, Member] = {}
+
+        def member_of(number: int) -> Member:
+            if number not in found:
+                found[number] = Member(
+                    networks[number],
+                    seat=seats.get(number),
+                    status=NetworkStatus.DISCONNECTED,
+                )
+            return found[number]
+
+        # One that was unplugged before its first piece may have no usage at all.
+        for number in seats:
+            member_of(number)
+        for usage in usages:
+            member_of(usage.network).restore(usage)
+        self.all.extend(found.values())
+
+    async def join(self, members: Collection[Member]) -> None:
+        """From now on they belong to the download, whatever happens to them.
+
+        Two that look the same are one network, so they share a seat.
+        """
+        waiting = [member for member in members if member.seat is None]
+        if waiting:
+            seats: Mapping[int, Seat] = await self._networks.join(
+                self._download_id, [member.id for member in waiting]
+            )
+            for member in waiting:
+                member.seat = seats[member.id]
+
+    def keep_only(self, members: Collection[Member]) -> None:
+        """The others take no part, but one that joined earlier keeps its place."""
+        self.all = [
+            member
+            for member in self.all
+            if member in members or member.seat is not None
+        ]
 
     async def find(
         self, interface: NetworkInterface, taken: Collection[Member] = ()
@@ -125,7 +160,7 @@ class Members:
         interfaces: two connected networks can look the same, such as two phones
         whose hotspots have the same name.
         """
-        network = await self._remember(interface)
+        network = await self._networks.remember(interface)
         for member in self.all:
             if member.id == network.id and member not in taken:
                 member.network = network

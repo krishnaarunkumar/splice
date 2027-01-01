@@ -1,7 +1,526 @@
 @import "tailwindcss";
-/* Bundled from node_modules, so the dashboard needs no internet. */
-@import "@fontsource-variable/space-grotesk";
 
+/* Bundled, so the dashboard needs no internet. The licences are beside them. */
+@font-face {
+  font-family: "Big Shoulders";
+  src: url("./fonts/big-shoulders.woff2") format("woff2");
+  font-weight: 100 900;
+}
+@font-face {
+  font-family: "Overpass";
+  src: url("./fonts/overpass.woff2") format("woff2");
+  font-weight: 100 900;
+}
+
+/* The values of docs/design.md. Everything that Tailwind brings along is taken out,
+   so that no other colour or size can get in by mistake. */
 @theme {
-  --font-sans: "Space Grotesk Variable", system-ui, sans-serif;
+  --color-*: initial;
+  --color-night: #0b0807;
+  --color-raised: #1d1612;
+  --color-button: #32271f;
+  --color-button-hover: #57432f;
+  --color-text: #f3ecda;
+  --color-on-text: #17100c;
+  --color-soft: #cfc4b1;
+  --color-line: #f3ecda2e;
+  --color-edge: #857663;
+  --color-lead: #5d4c3c;
+  --color-warn: #ffb52e;
+  --color-on-warn: #221605;
+
+  --font-*: initial;
+  --font-sans: "Overpass", sans-serif;
+  --font-display: "Big Shoulders", sans-serif;
+
+  --text-*: initial;
+  --text-base: 1rem;
+  --text-base--line-height: 1.4;
+  --text-step: 1.15rem;
+  --text-step--line-height: 1.35;
+  --text-name: 1.4rem;
+  --text-name--line-height: 1.2;
+  --text-title: 2rem;
+  --text-title--line-height: 1.1;
+  --text-number: 2.3rem;
+  --text-number--line-height: 1;
+
+  /* The steps 4, 8, 12, 20, 32 and 52 px are 1, 2, 3, 5, 8 and 13. */
+  --spacing: 4px;
+  --radius-*: initial;
+  --radius-button: 3px;
+  --breakpoint-*: initial;
+  --breakpoint-wide: 820px;
+}
+
+@layer base {
+  html {
+    color-scheme: dark;
+    font-size: 17px;
+  }
+  body {
+    min-width: 320px;
+    background: var(--color-night);
+    color: var(--color-text);
+    font-weight: 500;
+  }
+  :focus-visible {
+    outline: 3px solid var(--color-warn);
+    outline-offset: 2px;
+  }
+  @media (width < 820px) {
+    html {
+      font-size: 16px;
+    }
+  }
+}
+
+/* The connection takes a few milliseconds. Words that only flash would disturb. */
+@utility appear-late {
+  animation: appear 0.15s 0.4s both;
+}
+@media (prefers-reduced-motion: reduce) {
+  .appear-late {
+    animation-duration: 0s;
+  }
+}
+@keyframes appear {
+  from {
+    opacity: 0;
+  }
+}
+
+/* The room behind the page. Its layers only move when a download starts or ends. */
+.room {
+  z-index: -10;
+  inset: 0 0 auto 0;
+  overflow: hidden;
+  pointer-events: none;
+}
+.room .layer {
+  position: absolute;
+  inset: 0 auto auto 0;
+  transform-origin: 0 0;
+}
+/* The church stays behind the wall until the wall covers it. So no edge is seen. */
+.room.walk-in .layer {
+  transition:
+    transform 1.6s cubic-bezier(0.45, 0, 0.2, 1),
+    opacity 0s 1.6s,
+    visibility 1.6s;
+}
+.room.walk-in .work {
+  transition-duration: 1.6s, 0.95s, 1.6s;
+  transition-delay: 0s, 0.5s, 0s;
+  transition-timing-function: cubic-bezier(0.45, 0, 0.2, 1), ease-in-out, linear;
+}
+.room.walk-back .layer {
+  transition:
+    transform 3.1s cubic-bezier(0.45, 0, 0.2, 1),
+    opacity 0s,
+    visibility 3.1s;
+}
+.room.walk-back .work {
+  transition-duration: 3.1s, 1.4s, 3.1s;
+}
+
+/* From the finished window back to the night. We stand there already. */
+.room.nightfall .layer {
+  transition:
+    opacity 0s,
+    visibility 0s;
+}
+.room.nightfall .work {
+  /* It must not move while it still can be seen. */
+  transition:
+    opacity 3.1s ease-in-out,
+    visibility 3.1s,
+    transform 0s 3.1s;
+}
+/* A finished file is opened from the list. */
+.room.daybreak .work {
+  transition: opacity 0.6s ease-out;
+}
+.room .world {
+  position: absolute;
+  inset: 0;
+  visibility: hidden;
+  will-change: transform;
+}
+.room .world canvas {
+  position: absolute;
+  top: 0;
+  left: 0;
+  will-change: opacity;
+}
+
+/* The words beside the window. All sizes follow the page, so that they can be read
+   from the back of a room. Working.tsx makes them smaller if the page is short. */
+.board {
+  container-type: size;
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  padding-block: 1.1em 1em;
+  overflow: hidden;
+  font-size: calc((1.35vh + 0.54vw) * var(--fit, 1));
+  line-height: 1.3;
+  animation: appear 0.5s both;
+}
+.board.old {
+  overflow-y: auto;
+  scrollbar-width: none;
+}
+.board > * {
+  flex: none;
+}
+.board .file {
+  color: var(--color-soft);
+  font: 600 1.6em / 1.2 var(--font-display);
+  overflow-wrap: anywhere;
+}
+.board .progress {
+  margin-block: auto;
+  padding-block: 0.6em;
+}
+.board .percent {
+  display: flex;
+  align-items: baseline;
+  font: 800 calc(min(48cqw, 31cqh) * var(--fit, 1)) / 0.98 var(--font-display);
+  letter-spacing: -0.02em;
+  font-variant-numeric: tabular-nums;
+}
+.board .percent small {
+  margin-left: 0.06em;
+  font-size: 0.5em;
+}
+.board .amount {
+  font-size: 1.4em;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+.board .amount.alone {
+  font: 800 min(15cqw, 3.4em) / 1.1 var(--font-display);
+}
+.board .left {
+  min-height: 1.3em;
+  font-size: 1.15em;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+.board .state {
+  min-height: 2.6em;
+  margin-top: 0.4em;
+  color: var(--color-soft);
+  max-width: 30em;
+}
+.board .failure {
+  padding-left: 0.7em;
+  border-left: 3px solid var(--color-warn);
+  font-size: 1.4em;
+  font-weight: 700;
+  text-wrap: pretty;
+}
+
+/* The end in words. They come when the window is finished, and not before it. */
+.board .verdict {
+  position: relative;
+  margin-block: auto;
+  padding-block: 0.6em;
+}
+.verdict .title {
+  font: 900 calc(min(24cqw, 17cqh) * var(--fit, 1)) / 1.07 var(--font-display);
+  text-wrap: balance;
+}
+.verdict .detail {
+  max-width: 28em;
+  margin-top: 0.4em;
+  font-size: 1.15em;
+  text-wrap: pretty;
+}
+.verdict.late > * {
+  animation: appear 0.6s 3s ease-out both;
+}
+.verdict.wrong {
+  padding: 0.9em 1em 1em;
+  background: var(--color-warn);
+  color: var(--color-on-warn);
+}
+.verdict.wrong .title {
+  font-size: calc(min(20.5cqw, 17cqh) * var(--fit, 1));
+}
+.verdict.wrong.late {
+  animation: appear 0.3s 0.7s ease-out both;
+}
+.verdict.wrong.late > * {
+  animation: none;
+}
+/* It stands in the free corner behind the last word of the title. */
+.seal {
+  float: left;
+  width: calc(min(15cqw, 10cqh) * var(--fit, 1));
+  margin: 0.5em 0.9em 0 0;
+  color: var(--color-text);
+  transform: rotate(-9deg);
+}
+.verdict.late .seal {
+  animation: stamp 0.35s 3.9s cubic-bezier(0.3, 0, 0.2, 1) both;
+}
+@keyframes stamp {
+  from {
+    opacity: 0;
+    transform: rotate(4deg) scale(1.9);
+  }
+}
+.who {
+  padding-bottom: 0.2em;
+  font-size: 1.12em;
+  font-weight: 700;
+}
+.board .actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: start;
+  gap: 8px;
+  margin-bottom: 1em;
+}
+.question::backdrop {
+  background: #080605b8;
+}
+.question-button {
+  min-height: 44px;
+  padding: 0.3em 0.9em;
+  border-radius: var(--radius-button);
+  background: var(--color-button);
+  font-weight: 600;
+  cursor: pointer;
+}
+.question-button:hover {
+  background: var(--color-button-hover);
+}
+.board .plain-button {
+  min-height: 40px;
+  padding: 0.3em 0.9em;
+  border-radius: var(--radius-button);
+  background: var(--color-button);
+  font-weight: 600;
+  cursor: pointer;
+}
+.board .plain-button:hover {
+  background: var(--color-button-hover);
+}
+
+/* One row for each network: its name, its speed, and the mark where its glass starts. */
+.networks li {
+  border-top: 1px solid var(--color-line);
+}
+.networks .row {
+  display: flex;
+  align-items: center;
+  gap: 0.7em;
+  width: 100%;
+  min-height: 40px;
+  padding: 0.42em 0.3em 0.42em 0.4em;
+  text-align: left;
+}
+.networks button {
+  cursor: pointer;
+}
+.networks .row:focus-visible {
+  outline-offset: -3px;
+}
+.networks b {
+  min-width: 0;
+  overflow: hidden;
+  font-size: 1.12em;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.networks .speed,
+.networks .status {
+  margin-left: auto;
+  white-space: nowrap;
+}
+.networks .speed {
+  font: 800 2.3em / 1 var(--font-display);
+  font-variant-numeric: tabular-nums;
+}
+.networks .speed small {
+  font-size: 0.52em;
+  font-weight: 600;
+}
+.networks i {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 1.45em;
+  height: 1.45em;
+  border: 3px solid var(--color-lead);
+  border-radius: 50%;
+  --face: var(--dye);
+  --thread: var(--pale);
+  background: var(--face);
+  color: var(--ink);
+  font: 900 1.3em / 1 var(--font-display);
+}
+/* More networks than colours. The middle stays plain, so that the number is clear. */
+.networks i[data-pattern] {
+  background:
+    radial-gradient(circle, var(--face) 50%, transparent 53%),
+    var(--lines), var(--face);
+}
+.networks i[data-pattern="1"] {
+  --lines: repeating-linear-gradient(45deg, var(--thread) 0 2px, transparent 2px 5px);
+}
+.networks i[data-pattern="2"] {
+  --lines: radial-gradient(circle, var(--thread) 34%, transparent 38%) 0 0 / 5px 5px;
+}
+.networks i[data-pattern="3"] {
+  --lines:
+    repeating-linear-gradient(45deg, var(--thread) 0 2px, transparent 2px 6px),
+    repeating-linear-gradient(-45deg, var(--thread) 0 2px, transparent 2px 6px);
+}
+/* Cold, but still in its own colour: it gets the same one if it comes back. */
+.networks .out {
+  color: var(--color-soft);
+}
+.networks .out i {
+  --face: color-mix(in srgb, var(--dye) 42%, #17100c);
+  --thread: color-mix(in srgb, var(--pale) 40%, #17100c);
+  color: var(--color-text);
+}
+.networks .watched .row {
+  background: #f3ecda1f;
+}
+.networks .watched i {
+  border-color: var(--color-text);
+}
+.networks .behind {
+  opacity: 0.55;
+}
+.many .networks .row {
+  min-height: 0;
+  padding-block: 0.14em;
+}
+.many .networks .speed {
+  font-size: 1.7em;
+}
+.many .networks i {
+  font-size: 1.08em;
+}
+
+/* The grey glass in the window. The mark is empty, and smaller than a real one. */
+.earlier {
+  display: flex;
+  align-items: center;
+  gap: 0.7em;
+  padding: 0.5em 0.65em 0.5em 0.4em;
+  border-top: 1px solid var(--color-line);
+  color: var(--color-soft);
+}
+.earlier span + span {
+  margin-left: auto;
+  font-variant-numeric: tabular-nums;
+}
+.earlier i {
+  flex: none;
+  width: 1.1em;
+  height: 1.1em;
+  border-radius: 3px;
+}
+
+/* Only this list scrolls, because the streams start at the rows above it. */
+.board .others {
+  flex: 0 1 auto;
+  min-height: 7.5em;
+  margin-top: 1em;
+  /* Room for the bar, which would lie on the percentage. */
+  padding-right: 0.9em;
+  overflow-y: auto;
+  scrollbar-width: thin;
+}
+.others > h2 {
+  padding-bottom: 0.3em;
+  font-size: 1.12em;
+  font-weight: 700;
+}
+
+/* With more below it, the number gives up its room before the words become small. */
+.board.full .percent {
+  font-size: calc(min(48cqw, 21cqh) * var(--fit, 1));
+}
+
+@media (width < 820px) {
+  .board {
+    padding-block: 0.8em 0;
+    font-size: calc(14px * var(--fit, 1));
+  }
+  .networks {
+    /* Last, so that no stream runs over the words. */
+    order: 1;
+    display: flex;
+  }
+  .networks li {
+    flex: 1 1 0;
+    min-width: 0;
+  }
+  .networks .row {
+    flex-direction: column;
+    gap: 0.1em;
+    position: relative;
+    height: 100%;
+    min-height: 44px;
+    padding: 0.4em 0.2em 0.2em;
+  }
+  .networks b {
+    max-width: 100%;
+  }
+  /* In one line, whatever stands above them. */
+  .networks i {
+    margin-top: auto;
+  }
+  .networks .speed,
+  .networks .status {
+    margin: 0;
+  }
+  .networks .speed {
+    font-size: 1.75em;
+  }
+  .many .networks .speed {
+    font-size: 1.2em;
+  }
+  .many .networks .status {
+    font-size: 0.8em;
+  }
+  /* No room for the word. The mark is dark, and the sentence above says it. */
+  .crowd .networks .status {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+  .many .networks b {
+    font-size: 0.85em;
+  }
+  .crowd .networks small {
+    display: block;
+    font-size: 0.8em;
+  }
+  .others {
+    padding-top: 1em;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .room .layer {
+    transition: none !important;
+  }
+  .board {
+    animation: none;
+  }
+  .verdict.late > *,
+  .verdict.wrong.late {
+    animation: none;
+  }
 }

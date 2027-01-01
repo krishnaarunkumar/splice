@@ -67,6 +67,29 @@ class NetworkRecord:
     daily_limit: int | None = None
 
 
+# As many as the dashboard has. Grey is not one of them: it means "nobody knows".
+COLORS = 6
+
+
+@dataclass(frozen=True, slots=True)
+class Seat:
+    """How one download shows a network. It never changes while that download exists."""
+
+    # Counts from 1, in the order in which the networks joined.
+    number: int
+    # Every look is another one: first each plain colour, then each with a pattern.
+    look: int
+
+    @property
+    def color(self) -> int:
+        return self.look % COLORS
+
+    @property
+    def pattern(self) -> int:
+        """0 is plain glass."""
+        return self.look // COLORS
+
+
 @dataclass(frozen=True, slots=True)
 class Usage:
     """What one network did for one download on one day, or an addition to that."""

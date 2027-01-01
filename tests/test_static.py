@@ -64,6 +64,11 @@ async def test_strangers_get_no_dashboard(tmp_path: Path, built: Path) -> None:
         assert status == 401
         assert "splice login" in text
         assert (await get(stranger, "/assets/index-1.js"))[0] == 401
+        # The page for strangers brings its own style, which shows nothing.
+        status, kind, style = await get(stranger, "/login.css")
+        assert (status, kind) == (200, "text/css; charset=utf-8")
+        assert 'href="/login.css"' in text
+        assert "body" in style
 
 
 @pytest.mark.parametrize(

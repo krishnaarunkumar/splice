@@ -17,11 +17,12 @@ from engine_fakes import (
 from fakes import FakeNetworks, FixedDiagnoser, NoDnsServers
 from link_fakes import SourceAddressBinder, source_address
 
-from downloader.engine.downloader import Download
+from downloader.engine.downloader import Download, Progress, saved_progress
 from downloader.engine.member import NetworkStatus
 from downloader.engine.pieces import ShownState
 from downloader.netif.models import NetworkIdentity, NetworkInterface, NetworkType
 from downloader.netif.source import Platform
+from downloader.store.models import Seat
 
 HOME = NetworkIdentity("wifi:Home", "Home")
 CAFE = NetworkIdentity("wifi:Cafe", "Cafe")
@@ -221,3 +222,86 @@ async def test_colours_survive_a_pause(tmp_path: Path) -> None:
         await download.run()
         after = download.piece_map().pieces
     assert {index: after[index].network for index in before} == before
+
+
+def seats(progress: Progress) -> dict[str, Seat | None]:
+    return {item.label: item.seat for item in progress.networks}
+
+
+async def until_seen(download: Download, label: str, status: NetworkStatus) -> None:
+    async with asyncio.timeout(10):
+        while status not in [  # noqa: ASYNC110
+            item.status for item in download.progress().networks if item.label == label
+        ]:
+            await asyncio.sleep(0.005)
+
+
+async def test_phone_unplugged_before_its_first_piece_keeps_its_place(
+    tmp_path: Path,
+) -> None:
+    """Also after another network joined, a pause, and on another USB port."""
+    hold = asyncio.Event()
+
+    async def trick(request: web.Request, network: int) -> web.StreamResponse | None:
+        if network == 1 and not is_check(request):
+            # The phone never brings a byte of the file.
+            await hold.wait()
+        return None
+
+    server = FileServer(random_file(), trick, pause={0: 0.01, 2: 0.01})
+    net = changing()
+    net.connect("wlan0", HOME, 0)
+    async with bench(server, tmp_path, net.platform) as item:
+        download = await item.again()
+        running = asyncio.create_task(download.run())
+        await until_pieces(download, 1)
+        net.connect("usb0", PHONE, 1)
+        await until_seen(download, "My phone", NetworkStatus.DOWNLOADING)
+        net.disconnect("usb0")
+        await until_seen(download, "My phone", NetworkStatus.DISCONNECTED)
+        net.connect("wlan1", CAFE, 2)
+        await until_seen(download, "Cafe", NetworkStatus.DOWNLOADING)
+
+        expected = {"Home": Seat(1, 0), "My phone": Seat(2, 1), "Cafe": Seat(3, 2)}
+        assert seats(download.progress()) == expected
+        phone = download.progress().networks[1]
+        assert (phone.pieces, phone.saved_bytes) == (0, 0)
+        download.pause()
+        await asyncio.wait({running})
+        # Only the database knows it now, as after a restart of the server.
+        saved = await saved_progress(item.store, await item.record())
+        assert seats(saved) == expected
+
+        hold.set()
+        net.disconnect("wlan0")
+        net.connect("usb7", PHONE, 1)
+        download = await item.again()
+        check_saved(await download.run(), server)
+        assert seats(download.progress()) == expected
+        assert download.progress().networks[1].pieces > 0
+
+
+async def test_an_earlier_network_stays_when_only_one_can_go_on(tmp_path: Path) -> None:
+    """One that gets another file now is not used, but its row does not disappear."""
+    changed = False
+
+    async def trick(request: web.Request, network: int) -> web.StreamResponse | None:
+        if network == 1 and changed:
+            return web.Response(
+                status=206, body=b"x",
+                headers={"Content-Range": "bytes 0-0/77", "ETag": '"other"'},
+            )  # fmt: skip
+        return None
+
+    server = FileServer(random_file(), trick, pause={0: 0.005, 1: 0.005})
+    net = changing()
+    net.connect("wlan0", HOME, 0)
+    net.connect("usb0", PHONE, 1)
+    async with bench(server, tmp_path, net.platform) as item:
+        await item.pause_early()
+        changed = True
+        download = await item.again()
+        check_saved(await download.run(), server)
+    found = {part.label: part for part in download.progress().networks}
+    assert seats(download.progress()) == {"Home": Seat(1, 0), "My phone": Seat(2, 1)}
+    assert found["My phone"].status is NetworkStatus.STOPPED

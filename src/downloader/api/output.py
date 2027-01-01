@@ -49,6 +49,10 @@ def _progress_fields(item: NetworkProgress, view: DownloadView) -> Json:
     return {
         "id": item.id,
         "label": item.label,
+        "recognised": item.recognised,
+        "number": item.seat.number if item.seat else None,
+        "color": item.seat.color if item.seat else None,
+        "pattern": item.seat.pattern if item.seat else None,
         "name": item.name,
         "type": item.type,
         "status": item.status if running else None,

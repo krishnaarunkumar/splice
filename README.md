@@ -28,7 +28,7 @@ You need Linux, [uv](https://docs.astral.sh/uv/), Node.js 26 and make.
 
 ```sh
 make setup   # install Python and web packages
-make check   # lint, type-check and test, including the lab
+make check   # lint, type-check and test, including the lab and the page
 make lab-test   # only the tests on simulated networks
 make dev     # dashboard with live reload, on 127.0.0.1
 make build   # the dashboard, a Python wheel and the dist/splice binary
@@ -36,8 +36,17 @@ uv run splice version
 ```
 
 `make run` starts `splice serve`, the server for the dashboard. Run `make build` first: it puts
-the page into the package, where the server finds it. The dashboard itself is still being built,
-so for now this is only a short page.
+the page into the package, where the server finds it. The dashboard is still being built. It shows a
+running download as a window of glass, which fills with the real progress of every piece. At the end
+the fingerprint of the file becomes a picture in the window. Start one
+with `splice add`.
+
+`make dev` shows changes of the page at once. It needs a running server:
+1. Start `uv run splice serve` and open its login link.
+2. Run `make dev` in another terminal, and open `http://127.0.0.1:5173` in the same browser. Use
+   this number and not `localhost`, because the login belongs to it.
+
+If the server has another port: `SPLICE_PORT=8081 make dev`.
 
 ## Networks
 ```sh
@@ -153,6 +162,7 @@ cannot send parts can only start again from zero.
 ```sh
 uv run splice serve                # on http://127.0.0.1:8080, and open the browser
 uv run splice serve --port 9000 --no-browser
+uv run splice add 'https://example.com/file.iso'   # download it in the running server
 uv run splice login                # a new login link, while the server runs
 uv run splice logout               # log out every browser; downloads go on
 ```
@@ -162,6 +172,10 @@ login link can use it. A link works once, for 10 minutes. After that the browser
 logged in for 30 days. If you need another link, `splice login` prints one. Nothing has to
 stop for that. `splice logout` makes every login and every unused link invalid. The addresses
 of the server are described in [docs/api.md](docs/api.md).
+
+`splice add` gives a download to the running server, and the dashboard shows it live. It has the
+options `--folder`, `--networks` and `--checksum`. It ends as soon as the server has the link; the
+download goes on. `splice get` downloads in its own terminal, and the page then knows no speed.
 
 The server runs at most 3 downloads at once. The others wait and start by themselves.
 Ctrl+C and SIGTERM pause all of them and save them first. After the next start you can resume them.

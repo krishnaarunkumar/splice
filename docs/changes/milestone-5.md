@@ -171,9 +171,9 @@ The caller holds the lock of the download, except for the first two.
 ### The rest of `engine/`, and `probe/`
 | Name | New/changed | What it does | Input → output | Called by |
 | --- | --- | --- | --- | --- |
-| `Members` | New | All networks of one download | function that remembers a network | `Download`, `restore_members` |
+| `Members` | New | All networks of one download | `NetworkStore`, ID of the download | `Download`, `restore_members` |
 | `Members.find` | New | The member of a connected network: the old one or a new one | interface, members already taken → `Member` | `Download._run`, `Supervisor._apply`, `WholeDownload.run` |
-| `Members.restore` | New | Adds a network of an earlier run | record, usage | `restore_members` |
+| `Members.restore` | New | Adds the networks of earlier runs (see milestone 6) | list of `Usage` | `restore_members` |
 | `Member` | Changed | Has a `NetworkRecord`; `id` and `name` are properties | - | `Members` |
 | `ShownState` (enum), `ShownPiece` (dataclass) | New | What the piece map shows for one piece | - | `PieceBoard.show`, `show_saved` |
 | `PieceBoard.show`, `_show` | New | The piece map of a running download | none → pieces | `Download.piece_map` |
@@ -428,8 +428,8 @@ the open connections at its next look.
 - Until it is logged out, the dashboard can be used by everyone who can use the browser.
 - While the server runs, it asks the check address of `splice networks` through every network
   every 30 seconds. On a phone this uses a little mobile data.
-- The development server of the dashboard (`make dev`) has another Origin, so it is refused.
-  Milestone 6 has to solve this.
+- The development server of the dashboard (`make dev`) has another Origin, so it was refused.
+  Since milestone 6, its Vite passes the API calls on.
 
 ### Known limits of recognising networks
 - Two different Wi-Fis with the same name, such as two "AndroidAP" hotspots, count as one. A

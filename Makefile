@@ -23,6 +23,7 @@ check:
 	PYTHONASYNCIODEBUG=1 uv run pytest
 	$(MAKE) lab-test
 	cd web && npm run typecheck
+	cd web && npm test
 
 # The page goes into the package first, because the wheel and the binary include it.
 build:
