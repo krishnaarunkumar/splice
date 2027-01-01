@@ -37,7 +37,7 @@ New in `src/downloader/`:
 | `api/output.py` | Turns engine data into JSON |
 | `api/networks.py` | The connected and the remembered networks |
 | `api/routes.py` | The REST endpoints |
-| `api/page.py` | Login, logout and a short start page |
+| `api/page.py` | Login, logout and a short start page (since milestone 6: the dashboard) |
 | `api/live.py` | Closes live connections after a logout |
 | `api/updates.py` | Live updates: snapshots, changes and slow browsers |
 | `api/command.py` | `splice serve`, `splice login` and `splice logout` |

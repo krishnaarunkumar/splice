@@ -1,4 +1,4 @@
-"""Login and logout and, until the dashboard is built, a short page for people."""
+"""The dashboard, login and logout, and short pages for people who cannot see it."""
 
 from http import HTTPStatus
 
@@ -11,7 +11,9 @@ from downloader.api.access import (
     Access,
     has_too_many_cookies,
 )
+from downloader.api.errors import RequestError, RequestErrorCode
 from downloader.api.live import LiveConnections
+from downloader.api.static import StaticFile, StaticFiles
 
 HOME = "home"
 LOGIN = "login"
@@ -27,7 +29,10 @@ _PAGE = """<!doctype html>
 <p>{text}</p>
 </html>
 """
-_LOGGED_IN = "Splice is running and you are logged in. The dashboard is not built yet."
+_NOT_BUILT = (
+    "Splice is running and you are logged in, but this copy has no dashboard. Run "
+    "<code>make build</code> and start Splice again."
+)
 _NOT_LOGGED_IN = (
     "This browser is not logged in. Run <code>splice login</code> in a terminal and "
     "open the link that it prints."
@@ -51,14 +56,28 @@ def _too_many_cookies() -> web.Response:
     )
 
 
+def _file(file: StaticFile) -> web.Response:
+    is_text = file.content_type.startswith("text/")
+    return web.Response(
+        body=file.body,
+        content_type=file.content_type,
+        charset="utf-8" if is_text else None,
+    )
+
+
 class Pages:
-    def __init__(self, access: Access, live: LiveConnections) -> None:
+    def __init__(
+        self, access: Access, live: LiveConnections, files: StaticFiles
+    ) -> None:
         self._access = access
         self._live = live
+        self._files = files
 
     def table(self) -> list[web.RouteDef]:
         return [
             web.get("/", self.home, name=HOME),
+            # With the cookie, like everything else. The short pages need no files.
+            web.get("/assets/{name}", self.asset),
             # Without HEAD, because a program that only looks would use up the link.
             web.get("/login", self.login, name=LOGIN, allow_head=False),
             web.post("/api/logout", self.logout),
@@ -67,9 +86,21 @@ class Pages:
     async def home(self, request: web.Request) -> web.Response:
         if has_too_many_cookies(request):
             return _too_many_cookies()
-        if await self._access.browser_of(request):
-            return _page(_LOGGED_IN)
-        return _page(_NOT_LOGGED_IN, HTTPStatus.UNAUTHORIZED)
+        if await self._access.browser_of(request) is None:
+            return _page(_NOT_LOGGED_IN, HTTPStatus.UNAUTHORIZED)
+        index = self._files.index
+        return _page(_NOT_BUILT) if index is None else _file(index)
+
+    async def asset(self, request: web.Request) -> web.Response:
+        file = self._files.assets.get(request.match_info["name"])
+        if file is None:
+            raise RequestError(
+                HTTPStatus.NOT_FOUND,
+                RequestErrorCode.UNKNOWN_ADDRESS,
+                "There is no such file.",
+                "Reload the page.",
+            )
+        return _file(file)
 
     async def login(self, request: web.Request) -> web.Response:
         # Before the token, so that the link still works after clearing them.

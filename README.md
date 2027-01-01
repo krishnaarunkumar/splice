@@ -4,7 +4,7 @@ A multi-network download manager for Linux (final-year MCA project).
 
 **Status:** Splice can find your networks, check a link and download a file over all
 of them at once, from the command line. It can pause and resume a download, also after a
-kill or a restart. A local server offers the same to a dashboard, which is not built yet.
+kill or a restart. A local server offers the same to a dashboard, which is being built.
 
 ## Problem
 A computer often has more than one way to reach the internet: Wi-Fi, a cable and
@@ -31,12 +31,13 @@ make setup   # install Python and web packages
 make check   # lint, type-check and test, including the lab
 make lab-test   # only the tests on simulated networks
 make dev     # dashboard with live reload, on 127.0.0.1
-make build   # web/dist and the dist/splice binary
+make build   # the dashboard, a Python wheel and the dist/splice binary
 uv run splice version
 ```
 
-`make run` starts `splice serve`, the server for the dashboard. The dashboard itself is not
-built yet, so the server only shows a short page.
+`make run` starts `splice serve`, the server for the dashboard. Run `make build` first: it puts
+the page into the package, where the server finds it. The dashboard itself is still being built,
+so for now this is only a short page.
 
 ## Networks
 ```sh

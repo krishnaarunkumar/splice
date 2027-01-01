@@ -32,10 +32,11 @@ CLEAR_COOKIES = (
 _READING = {hdrs.METH_GET, hdrs.METH_HEAD}
 
 HEADERS = {
-    # No scripts, styles or pictures, because the page has none yet. Other sites
-    # cannot put the page in a frame and trick the user into clicking on it.
+    # Only our own files, and no scripts or styles inside the HTML. Other sites cannot
+    # put the page in a frame and trick the user into clicking on it.
     "Content-Security-Policy": (
-        "default-src 'none'; base-uri 'none'; form-action 'none'; "
+        "default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; "
+        "img-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'; "
         "frame-ancestors 'none'"
     ),
     "X-Content-Type-Options": "nosniff",

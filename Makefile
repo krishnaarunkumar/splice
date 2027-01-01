@@ -24,10 +24,14 @@ check:
 	$(MAKE) lab-test
 	cd web && npm run typecheck
 
+# The page goes into the package first, because the wheel and the binary include it.
 build:
 	cd web && npm run build
+	rm -rf src/downloader/static
+	cp -r web/dist src/downloader/static
+	uv build --wheel
 	uv run pyinstaller --onefile --noconfirm --name splice \
-		--specpath build --paths src src/downloader/__main__.py
+		--specpath build --paths src --collect-data downloader src/downloader/__main__.py
 
 run:
 	uv run splice serve

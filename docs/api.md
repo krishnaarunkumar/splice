@@ -35,6 +35,10 @@ Every error has the same format. `action` is the next step for the user, or `nul
 | 500 | `database`, `system`, `unexpected` | Something failed in Splice or on this computer |
 | 503 | `stopping` | Splice is stopping |
 
+`/` is the dashboard, and `/assets/...` are its scripts, styles and fonts. The page may load only
+these, and nothing may be written into the HTML itself: no scripts, no styles and no other sites.
+Without `make build`, `/` says that the dashboard is missing.
+
 The two pages for people, `/` and `/login`, answer 401 and 431 with a short HTML page instead. A
 login link that was answered with 431 is not used up. It works after clearing the cookies.
 

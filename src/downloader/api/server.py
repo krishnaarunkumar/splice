@@ -6,6 +6,7 @@ import socket
 from collections.abc import AsyncIterator, Coroutine, Iterator
 from contextlib import asynccontextmanager, closing, contextmanager
 from dataclasses import dataclass
+from importlib.resources.abc import Traversable
 from typing import Any
 
 from aiohttp import web
@@ -22,6 +23,7 @@ from downloader.api.live import LiveConnections
 from downloader.api.networks import NetworkWatch
 from downloader.api.page import PUBLIC_ROUTES, Pages
 from downloader.api.routes import Routes
+from downloader.api.static import built_folder, load_static
 from downloader.api.updates import LiveUpdates
 from downloader.engine.actions import open_store
 from downloader.engine.local import LocalSystem
@@ -139,6 +141,7 @@ async def open_server(
     *,
     check_url: str = DEFAULT_CHECK_URL,
     limits: Limits | None = None,
+    dashboard: Traversable | None = None,
 ) -> AsyncIterator[Server]:
     """First the things that can fail, so that a second start disturbs nothing.
 
@@ -146,6 +149,7 @@ async def open_server(
     the pages are closed, and no request is answered any more.
     """
     platform.binder.check_support()
+    files = await asyncio.to_thread(load_static, dashboard or built_folder())
     async with hold(local.locks, SERVER_LOCK) as only_one:
         if not only_one:
             raise ServerError(
@@ -166,7 +170,7 @@ async def open_server(
                     app = _build_app(
                         access,
                         Routes(platform, store, manager, networks),
-                        Pages(access, live),
+                        Pages(access, live, files),
                         updates,
                     )
                     async with (

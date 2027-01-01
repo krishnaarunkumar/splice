@@ -14,9 +14,9 @@ export function App() {
             className="mt-8 rounded-2xl border border-slate-800 p-12 text-center"
           >
             <Download aria-hidden className="mx-auto size-10 text-slate-500" />
-            <h2 className="mt-4 text-xl">No downloads yet</h2>
+            <h2 className="mt-4 text-xl">The dashboard is being built</h2>
             <p className="mt-2 text-slate-400">
-              The download engine has not been built.
+              Until then, use the splice command in a terminal.
             </p>
           </motion.section>
         </div>

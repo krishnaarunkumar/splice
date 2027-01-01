@@ -2,7 +2,7 @@
 
 This is the **planned** design. Today `netif`, `probe`, `engine`, `store`, the command
 line, the server in `api` and a placeholder dashboard exist. The server has login, logout,
-REST endpoints and live updates, but it does not serve the dashboard yet. The
+REST endpoints and live updates, and serves the built page from inside the package. The
 other commands use the packages directly. `engine` also decides which network fetches which piece, and
 writes the files; `scheduler` is still empty.
 

@@ -181,6 +181,7 @@ async def browsing(
     platform: Platform | None = None,
     *,
     logged_in: bool = True,
+    dashboard: Path | None = None,
 ) -> AsyncIterator[Browser]:
     folder = tmp_path / "files"
     folder.mkdir(exist_ok=True)
@@ -193,6 +194,8 @@ async def browsing(
             # Nothing listens there, so no test asks the real internet.
             check_url="http://127.0.0.1:9/",
             limits=QUICK,
+            # Not the real one, which is only there after `make build`.
+            dashboard=dashboard or tmp_path / "not-built",
         ) as server,
     ):
         cookie = await server.store.logins.new_session() if logged_in else None

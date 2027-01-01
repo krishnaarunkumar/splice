@@ -1,16 +1,18 @@
 # Milestone 6: the dashboard
 
-Part 1 is built: what the API was missing for the design. The dashboard itself comes next.
+Parts 1 and 2 are built: what the API was missing for the design, and serving the built page. The
+dashboard itself comes next.
 
 ## 1. Summary
 Every finished file is now read once more before it gets its final name, also without a checksum.
 This gives its SHA-256, from which the dashboard will draw the picture of the file. The result of the
 checksum, the SHA-256 and the time of completion are kept in the database and sent by the API. Live
 updates now also say how many bytes of each running piece have arrived, for every network that
-fetches it.
+fetches it. `make build` puts the built page into the Python package, and the server shows it to
+logged-in browsers.
 
 ## 2. Files
-All are in `src/downloader/` and were changed.
+All are in `src/downloader/`. `api/static.py` is new, and the others were changed.
 
 | File | Why |
 | --- | --- |
@@ -26,8 +28,14 @@ All are in `src/downloader/` and were changed.
 | `store/migrations.py` | Migration 4: `sha256`, `checksum_result` and `completed_at` |
 | `store/models.py`, `store/downloads.py` | Keep and load these three |
 | `api/output.py`, `api/routes.py`, `api/updates.py` | Send the new fields |
+| `api/static.py` | Finds and loads the built dashboard |
+| `api/page.py`, `api/server.py` | Serve it |
+| `api/access.py` | The security policy allows the files of the page, and nothing else |
 
-Tests: `test_fingerprint.py` and `test_piece_progress.py` are new. `Dashboard`, the page of the tests,
+`Makefile` copies `web/dist` to `static/`, and builds a wheel and the binary with it. `.gitignore` leaves
+this copy out.
+
+Tests: `test_fingerprint.py`, `test_piece_progress.py` and `test_static.py` are new. `Dashboard`, the page of the tests,
 moved from `test_live.py` to `api_fakes.py`. Documents: `api.md`, `design.md`, `README.md` and the older
 milestone files that named changed functions.
 
@@ -83,12 +91,22 @@ milestone files that named changed functions.
 | `download_fields` | Changed | Three new fields. `sha256` only if completed | `DownloadView` → JSON | as before |
 | `map_fields` | New | `piece_count`, `piece_size` and `fetching` | `PieceMap` → JSON | `Routes.show`, `LiveUpdates._show` |
 | `Routes.show`, `LiveUpdates._show` | Changed | Use `map_fields` | as before | as before |
+| `StaticFile`, `StaticFiles` (dataclasses) | New | One file with its type; the page and its files by name | - | `load_static`, `Pages` |
+| `built_folder` | New | The folder `static` inside the package | none → folder | `open_server` |
+| `load_static`, `_read` | New | Load the whole page into memory; one file | folder → `StaticFiles`; file → `StaticFile` | `open_server`; `load_static` |
+| `open_server` | Changed | Loads the page in a worker thread. `dashboard` is another folder, for tests | as before | as before |
+| `Pages` | Changed | Also gets the `StaticFiles` | access, live, files | `open_server` |
+| `Pages.home` | Changed | The dashboard, or how to log in, or how to build it | request → page | `GET /` |
+| `Pages.asset` | New | One script, style or font | request → file | `GET /assets/{name}` |
+| `_file` | New | A reply with the right type | `StaticFile` → reply | `home`, `asset` |
 
 **Tests**
 - `test_fingerprint.py`: every algorithm and none, a wrong checksum, what a page sees meanwhile,
   another download beside it, pausing and continuing with and without range requests.
 - `test_piece_progress.py`: a slow network fills its pane in small steps, a received piece that is not
   saved is not full, two networks that race, a pause.
+- `test_static.py`: the types of the files, the security policy, strangers, addresses that try to leave the
+  folder, a missing build, and finding the folder from anywhere.
 - New cases in `test_pieces.py`, `test_store.py`, `test_resume.py` and `test_get_command.py`.
 
 ## 4. Flow
@@ -108,7 +126,19 @@ milestone files that named changed functions.
    together.
 3. `_download_changes` sends `fetching` if it is not the same as before.
 
+**The page**
+1. `make build` runs Vite, copies its files into the package and then builds the wheel and the binary.
+2. `open_server` calls `load_static` with `built_folder` in a worker thread, before anything else starts.
+3. `Pages.home` sends the page to a logged-in browser. This asks for its files, and `Pages.asset` finds
+   them by name.
+
 ## 5. Decisions
+- **The page is kept in memory.** It has less than a megabyte. A name that was not loaded cannot be read,
+  so there is no path to check. A new build needs a restart of the server.
+- **Its files need the login too,** because there is no reason to make an exception. The pages for
+  strangers need no files.
+- **Our own list of file types.** The list of the system is different on each computer, and a browser
+  refuses a script with the wrong type.
 - **One read for both checksums.** A second read for another algorithm would take twice as long.
 - **A thread of its own with the lowest priority.** The shared threads write the pieces of other
   downloads, so a long read must not take one of them. Measured with three files being read at once,
