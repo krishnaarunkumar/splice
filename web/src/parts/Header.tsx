@@ -34,11 +34,11 @@ export function Header({ connection, screen, width }: Props) {
   useEffect(() => current.current?.scrollIntoView({ block: "nearest" }), [screen, width]);
   const needsCare = connection.kind !== "live" && connection.kind !== "connecting";
   return (
-    <header className="flex min-h-14 items-center gap-4 border-b border-line px-5 wide:gap-8 wide:px-[2.8%]">
+    <header className="flex min-h-14 items-center gap-2.5 border-b border-line px-5 wide:gap-8 wide:px-[2.8%]">
       <span className="font-display text-title font-black">Splice</span>
       {connection.kind !== "logged_out" && (
         <nav aria-label="Screens" className="min-w-0 self-stretch overflow-x-auto overflow-y-hidden [scrollbar-width:none]">
-          <ul className="flex h-full gap-5">
+          <ul className="flex h-full gap-3 wide:gap-5">
             {SCREENS.map(({ id, name }) => (
               <li key={id}>
                 <a
@@ -56,11 +56,12 @@ export function Header({ connection, screen, width }: Props) {
       )}
       <p
         role="status"
-        className={`ml-auto flex shrink-0 items-center gap-2 font-semibold ${needsCare ? "text-warn" : "text-soft"}`}
+        // On a phone the names of the screens need the room. If something is wrong, the
+        // icon is seen, and a notice below says it in words.
+        className={`ml-auto flex shrink-0 items-center gap-2 font-semibold ${needsCare ? "text-warn" : "text-soft max-[449px]:sr-only"}`}
       >
         <Icon aria-hidden className="size-5" />
-        {/* On the narrowest phones only the icon is seen, unless something is wrong. */}
-        <span className={needsCare ? "" : "max-[359px]:sr-only"}>{word}</span>
+        <span className={connection.kind === "logged_out" ? "" : "max-[449px]:sr-only"}>{word}</span>
       </p>
       {connection.kind !== "logged_out" && <HeaderMenu />}
     </header>

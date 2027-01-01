@@ -59,6 +59,10 @@ const ALGORITHMS: Record<string, string> = {
   md5: "MD5",
 };
 
+/** Anybody can make another file with the same code. So these only show that nothing
+    was damaged by accident, and the file is never called verified. */
+const WEAK: ReadonlySet<string> = new Set(["MD5", "SHA-1"]);
+
 function algorithmOf(checksum: string | null): string {
   const name = checksum?.split(":")[0] ?? "";
   return ALGORITHMS[name] ?? name;
@@ -132,7 +136,8 @@ export function readPercent(download: Download): number | null {
 }
 
 export interface Verdict {
-  kind: "verified" | "plain" | "wrong";
+  /** `matches`: only with a weak checksum, so there is no seal. */
+  kind: "verified" | "matches" | "plain" | "wrong";
   title: string;
   text: string;
 }
@@ -151,23 +156,40 @@ export function verdictOf(download: Download): Verdict | null {
     return null;
   }
   if (checksum_result === "matches") {
-    const title = `${algorithmOf(checksum)} matches`;
+    const name = algorithmOf(checksum);
+    if (WEAK.has(name)) {
+      const text = `It was not damaged by accident. ${name} cannot show if somebody changed it on purpose.`;
+      return { kind: "matches", title: weakText(name), text };
+    }
+    const title = `${name} matches`;
     return { kind: "verified", title, text: "Verified." };
   }
   const text = checksum_result === "not_given" ? NOT_COMPARED : "";
   return { kind: "plain", title: "Complete.", text };
 }
 
+function weakText(name: string): string {
+  return `Matches the ${name} checksum`;
+}
+
 function completedText(download: Download): string {
   const size = sizeText(download.done_bytes);
+  const name = algorithmOf(download.checksum);
   switch (download.checksum_result) {
     case "matches":
-      return `${algorithmOf(download.checksum)} matches. Verified. ${size}.`;
+      return WEAK.has(name)
+        ? `${weakText(name)}. ${size}.`
+        : `${name} matches. Verified. ${size}.`;
     case "not_given":
       return `Complete. ${NOT_COMPARED} ${size}.`;
     default:
       return `Complete. ${size}.`;
   }
+}
+
+/** Files that run or wait come first. The others keep their order. */
+export function busyFirst(downloads: readonly Download[]): Download[] {
+  return [...downloads].sort((a, b) => Number(isBusy([b])) - Number(isBusy([a])));
 }
 
 const AT_REST: ReadonlySet<string> = new Set([
@@ -207,9 +229,12 @@ export function timeText(time: Date): string {
   return time.toLocaleTimeString("en-GB");
 }
 
-/** "about 45 s left". Empty without a speed, because then nobody can know it. */
+/** Below this, the time left would be a number of days that means nothing. */
+const STANDS_STILL = 1024;
+
+/** "about 45 s left". Empty almost without a speed, because then nobody can know it. */
 export function leftText({ done_bytes, total_bytes, speed }: Download): string {
-  if (total_bytes === null || !speed) {
+  if (total_bytes === null || speed === null || speed < STANDS_STILL) {
     return "";
   }
   const seconds = Math.max(1, Math.round((total_bytes - done_bytes) / speed));

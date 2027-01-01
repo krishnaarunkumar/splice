@@ -192,6 +192,12 @@ function panesOf(download: Download, map: PieceMap | undefined): PaneState[] {
   return [wholeFile(done_bytes, total_bytes, workers)];
 }
 
+/** The server cannot send parts, so one network brings the whole file. */
+export function isInOneGo(download: Download, map: PieceMap | undefined): boolean {
+  const { state, done_bytes } = download;
+  return state === "downloading" && done_bytes > 0 && !map?.states.length;
+}
+
 /** What happens in the window right now, in words. Empty if it explains itself. */
 export function glassText(
   download: Download,
@@ -216,6 +222,11 @@ export function glassText(
         : listed(gone.map(({ label }) => label));
     const others = gone.length < networks.length;
     return `${list} ${gone.length > 1 ? "are" : "is"} unplugged.${others ? " The other networks go on." : ""}`;
+  }
+  if (isInOneGo(download, map)) {
+    return networks.length > 1
+      ? "This server sends the file in one go, so only one network can bring it."
+      : "This server sends the file in one go.";
   }
   const racers = racersIn(map).map((id) => names.get(id) ?? "Another network");
   if (racers.length > 1) {

@@ -341,8 +341,19 @@ export function drawLanterns(g: Brush, { place, lanterns, flames, size }: Lanter
   g.lineJoin = "round";
   lanterns.forEach(({ label }, i) => {
     const [x, y] = lanternPlace(place, i, count);
-    const next = lanternPlace(place, i === 0 ? 1 : i - 1, count);
-    const room = count === 1 ? size.width * 0.3 : Math.abs(next[0] - x) - 8;
+    const beside = [i - 1, i + 1]
+      .filter((next) => next >= 0 && next < count)
+      .map((next) => {
+        const [nextX, nextY] = lanternPlace(place, next, count);
+        const away = Math.abs(nextX - x);
+        if (Math.abs(nextY - y) < font * 1.35) {
+          return away - 8;
+        }
+        // A higher one and its name are above this name. A lower one is beside it.
+        return nextY < y ? size.width : 2 * (away - s);
+      });
+    const toEdge = 2 * Math.min(x, size.width - x) - 8;
+    const room = Math.min(size.width * 0.3, toEdge, ...beside);
     // At the sides the lanterns hang below each other, so there is room again.
     const text = fitting(g, label, Math.max(room, place.r * (count > 5 ? 0.55 : 0.75)));
     g.strokeStyle = "#0b0807d8";

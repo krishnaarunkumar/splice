@@ -190,6 +190,31 @@
   overflow-y: auto;
   scrollbar-width: none;
 }
+/* The notice says what to do. What is below it is old, so it may be smaller, but it
+   must be readable. Buttons that cannot work make room, unless the keyboard is there. */
+.board.old:not(.over) .actions:not(:focus-within) {
+  display: none;
+}
+.board.old > div > section {
+  margin-top: 0.8em;
+}
+.board.old .progress {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  column-gap: 0.7em;
+}
+.board.old .percent {
+  font-size: 3em;
+}
+.board.old .left:empty,
+.board.old .state:empty {
+  display: none;
+}
+.board.old .state {
+  min-height: 0;
+  margin-top: 0;
+}
 .board > * {
   flex: none;
 }
@@ -233,6 +258,11 @@
   color: var(--color-soft);
   max-width: 30em;
 }
+.board .state.alone {
+  color: var(--color-text);
+  font-size: 1.4em;
+  font-weight: 700;
+}
 .board .failure {
   padding-left: 0.7em;
   border-left: 3px solid var(--color-warn);
@@ -261,9 +291,14 @@
   animation: appear 0.6s 3s ease-out both;
 }
 .verdict.wrong {
+  margin-bottom: 0.8em;
   padding: 0.9em 1em 1em;
   background: var(--color-warn);
   color: var(--color-on-warn);
+}
+/* A longer title. */
+.verdict.matches .title {
+  font-size: calc(min(18cqw, 13cqh) * var(--fit, 1));
 }
 .verdict.wrong .title {
   font-size: calc(min(20.5cqw, 17cqh) * var(--fit, 1));
@@ -302,6 +337,10 @@
   align-items: start;
   gap: 8px;
   margin-bottom: 1em;
+}
+/* The board cuts what is outside of it, so the ring is inside. */
+.board .actions button:not(.question-button):focus-visible {
+  outline-offset: -3px;
 }
 .question::backdrop {
   background: #080605b8;
@@ -466,11 +505,14 @@
 }
 
 /* With more below it, the number gives up its room before the words become small. */
-.board.full .percent {
+.board.full:not(.old) .percent {
   font-size: calc(min(48cqw, 21cqh) * var(--fit, 1));
 }
 
 @media (width < 820px) {
+  .board .plain-button {
+    min-height: 44px;
+  }
   .board {
     padding-block: 0.8em 0;
     font-size: calc(14px * var(--fit, 1));

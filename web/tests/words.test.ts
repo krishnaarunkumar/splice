@@ -4,6 +4,7 @@ import { test } from "node:test";
 import {
   amountText,
   asSentence,
+  busyFirst,
   isBusy,
   leftText,
   needsUser,
@@ -79,6 +80,14 @@ test("only a checksum that matches is called verified", () => {
     text({ checksum: "sha512:ab", checksum_result: "matches" }),
     "SHA-512 matches. Verified. 1.0 KB.",
   );
+  for (const [id, name] of [["md5", "MD5"], ["sha1", "SHA-1"]]) {
+    const weak = { checksum: `${id}:ab`, checksum_result: "matches" };
+    assert.equal(text(weak), `Matches the ${name} checksum. 1.0 KB.`);
+    const verdict = verdictOf({ ...done, ...weak } as typeof done);
+    assert.equal(verdict?.kind, "matches");
+    assert.equal(verdict?.title, `Matches the ${name} checksum`);
+    assert.ok(!/verified/i.test(verdict?.text ?? ""));
+  }
   const plain = text({ checksum_result: "not_given" });
   assert.equal(
     plain,
@@ -115,15 +124,23 @@ test("the time left is only said if there is a speed", () => {
   const left = (speed: number | null) => leftText({ ...some, speed });
   assert.equal(left(20_000), "about 45 s left");
   assert.equal(left(2000), "about 8 min left");
-  assert.equal(left(100), "about 3 hours left");
-  assert.equal(left(2), "about 5 days left");
-  assert.deepEqual([left(0), left(null)], ["", ""]);
+  const large = { ...some, total_bytes: 4_000_000_000 };
+  assert.equal(leftText({ ...large, speed: 100_000 }), "about 11 hours left");
+  assert.equal(leftText({ ...large, speed: 10_000 }), "about 5 days left");
+  // Almost nothing arrives, so nobody knows it.
+  assert.deepEqual([left(1000), left(0), left(null)], ["", "", ""]);
+});
+
+test("files that run stand above those that are over", () => {
+  const states = ["failed", "paused", "downloading", "completed", "queued"];
+  const files = states.map((state, i) => download(i, { state } as object));
+  assert.deepEqual(busyFirst(files).map(({ id }) => id), [2, 4, 0, 1, 3]);
 });
 
 test("the verdict is only there at the end", () => {
   const verdict = (fields: object) => verdictOf(download(1, fields));
-  const good = { state: "completed", checksum: "sha1:ab", checksum_result: "matches" };
-  assert.deepEqual(verdict(good), { kind: "verified", title: "SHA-1 matches", text: "Verified." }); // prettier-ignore
+  const good = { state: "completed", checksum: "sha256:ab", checksum_result: "matches" };
+  assert.deepEqual(verdict(good), { kind: "verified", title: "SHA-256 matches", text: "Verified." }); // prettier-ignore
   assert.equal(verdict({ state: "completed", checksum_result: "not_given" })?.kind, "plain");
   assert.equal(verdict({ state: "failed", checksum_result: "wrong" })?.kind, "wrong");
   assert.equal(verdict({ state: "failed" }), null);

@@ -160,6 +160,7 @@ The result codes are explained in the [README](../README.md#checking-a-link).
   `null` until the state is `completed`, and always after a wrong checksum.
 - `checksum_result` is `matches`, `wrong` or `not_given`, and `null` while the file was not read to
   its end. A new try sets it back to `null`.
+  It is also `matches` for MD5 and SHA-1. They prove less, so look at `checksum` before you say "verified".
 - `completed_at` is `null` if the download is not `completed`. Downloads that were completed before
   these fields existed have `null` in all three.
 - The query of a link can hold a token, so it is always shown as `?...`.

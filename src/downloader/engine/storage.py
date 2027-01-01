@@ -22,6 +22,9 @@ PART_SUFFIX = ".part"
 _LONGEST_NAME = NAME_BYTES - 15
 _HASH_STEP = 8 * 1024 * 1024
 CHECKSUM_LENGTHS = {"sha256": 64, "sha512": 128, "sha1": 40, "md5": 32}
+# Somebody can prepare two different files with the same code. So these only show that
+# nothing was damaged by accident, and the file is never called verified.
+WEAK_CHECKSUMS = {"sha1": "SHA-1", "md5": "MD5"}
 
 
 class StorageError(DownloadError):

@@ -68,7 +68,7 @@ export function HeaderMenu() {
   };
 
   return (
-    <div ref={box} className="relative shrink-0 wide:-ml-4" onKeyDown={onKey}>
+    <div ref={box} className="relative -mr-3 ml-auto shrink-0 wide:mr-0 wide:-ml-4" onKeyDown={onKey}>
       <button
         ref={button}
         type="button"

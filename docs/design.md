@@ -83,7 +83,8 @@ Both are bundled as woff2 files with their licences in `design/fonts/`, so they 
 5. Simple words, and every result also in words. The picture never is the only message.
 
 ## The connection
-The status stands at the top right of every screen, as an icon and a word.
+The status stands at the top right of every screen, as an icon and a word. Below 450 px wide the names of the
+screens need this room. Then only a problem is seen there, as an icon, and the notice in the page says it in words.
 
 | Word | When | The page says |
 | --- | --- | --- |
@@ -99,7 +100,8 @@ The status stands at the top right of every screen, as an icon and a word.
   Settings. Log out asks nothing, ends only the login of this browser, stops no download, and leads to the page
   for "Logged out". If Splice does not answer, the menu says so, and the browser stays logged in.
 - Keyboard: Enter, Space or the down arrow opens it, the arrows move, Enter chooses, Escape and Tab close it.
-- Below 360 px wide, "Live" is only an icon. Every other status keeps its word.
+- While the notice stands beside the window, the old percentage and amount are one line below it, and buttons that
+  cannot work are hidden.
 
 ## The Downloads screen
 
@@ -148,7 +150,8 @@ The status stands at the top right of every screen, as an icon and a word.
 ### Endings
 | Ending | Picture | Words |
 | --- | --- | --- |
-| Checksum matches | Full colours, sunlight through the church, and the seal | "SHA-256 matches", then "Verified." |
+| SHA-256 or SHA-512 matches | Full colours, sunlight through the church, and the seal | "SHA-256 matches", then "Verified." |
+| MD5 or SHA-1 matches | The same colours and sunlight. No seal | "Matches the MD5 checksum", then what it cannot show. Never "Verified" |
 | No checksum given | The same pattern, frosted and pale, with grey light. No seal | "Complete. No checksum was given, so it could not be compared with the original." |
 | Wrong checksum | **None.** The glass cracks and a third of it falls out | "Wrong checksum. Do not open it.", on `--warn` |
 
@@ -160,7 +163,8 @@ The status stands at the top right of every screen, as an icon and a word.
 - **The seal** is a light round stamp with a tick, beside "Verified." It is stamped 3.9 s after the match. Nothing
   else on the page may look like it.
 - After a wrong checksum the networks are not listed. The box says what to do next.
-- If another algorithm was used, the title names it, such as "SHA-512 matches".
+- The title names the algorithm. MD5 and SHA-1 only show that a file was not damaged by accident, because
+  somebody can prepare two different files with the same code.
 
 ### Other states
 These follow the same rules, but only `waiting_for_network` is in the example:
@@ -176,10 +180,10 @@ These follow the same rules, but only `waiting_for_network` is in the example:
 | `waiting_for_network` | The same | "No network is connected. Connect one to go on." |
 | `failed`, not a wrong checksum | Panes stay, no cracks | `message` and `action` of the error |
 | Size unknown | One dark round pane: one stream into the middle, no level | The amount so far, no percentage |
-| Size known, but no pieces | One round pane that fills | As always |
+| Size known, but no pieces | One round pane that fills | "This server sends the file in one go, so only one network can bring it." The others say "Not needed" |
 
 With several downloads, one has the window. The others are calm rows below the list of networks,
-with their name, percentage and a thin line. A click puts one into the window. If nothing runs, "Back to
+with their name, percentage and a thin line. Files that run or wait stand first. A click puts one into the window. If nothing runs, "Back to
 all files" leads to the quiet church.
 
 The end of the watched file is always shown, even if others run. After the ending and 6 more seconds the window goes
@@ -226,7 +230,8 @@ since the page was opened can be opened again from its row, and then its picture
 Rules that keep it cheap:
 1. Everything that does not move is painted once. A pane is painted only when it changes.
 2. While downloading there are two layers: the wall with the window, and the moving glass.
-3. The ending mixes two finished pictures of the church. The soft light is painted at a quarter of the size.
+3. The ending mixes two finished pictures of the church. All soft light is painted at a quarter of the size, also
+   the glow of panes that have just filled. All of it goes onto one small sheet, which is laid over the window once.
 4. The pictures of the ending are painted in seven small steps, one in each frame.
 
 Measured in Chromium on a Ryzen 7 6800H with three networks. "Slow laptop" is an imitation: 2 cores, and
@@ -257,6 +262,16 @@ an invisible one, so no display was used:
 In the same test the prototype reached 42 to 45 with the chip at High. Download speed with the page open and
 without a chip: 99 MB/s, and 101 MB/s with it closed. Without any network limit: 571 and 617 MB/s.
 
+A small file has few, large panes. Each one that had just filled threw its own full-size light, and with about twelve
+at once this was most of the work. Since the final review they share one small sheet. Measured with 300 MB at 38 MB/s
+and three networks, in Firefox at 1920x1080 and High, on the same invisible screen:
+
+| | Before | After |
+| --- | --- | --- |
+| Graphics chip, pictures a second | 46 to 52 | 58 to 60 |
+| Own code for one picture | 19 to 21 ms | 13 to 14 ms |
+| No chip, limited to 30: own code for one picture | 19 ms | 12 ms |
+
 Before this version, the ending without a chip had 25 frames a second at 1920x1080 and used 86% of a core.
 
 ## Component rules
@@ -269,7 +284,7 @@ Before this version, the ending without a chip had 25 frames a second at 1920x10
 | Field | `--raised`, 1 px border in `--edge`, label above it. An error stands below it in `--warn`, with words |
 | Row | A line above it, name on the left, main number on the right. The whole row can be clicked if it opens something |
 | Network mark | Round, number inside, 3 px edge in `--lead`. Only for the networks of one download |
-| Status | Always a word. An icon from lucide-react may stand beside it, but never alone |
+| Status | Always a word. An icon from lucide-react may stand beside it. Alone only on a phone, if the page says the same in words |
 | Progress line | 4 px, `--text` on `--line`. No glass and no colour change |
 | Message | Plain text in the page. Errors get a `--warn` line on the left and say what to do next |
 | Empty screen | One sentence and the one thing that helps. Downloads shows the empty window |
@@ -286,7 +301,8 @@ current one has a 3 px line in `--text` below it. On a narrow window the line ca
 name is always in view.
 
 **Link checker.** On the left are a box for the link, a smaller one for an optional checksum, and the button
-"Check link". The boxes have round corners of 12 px, like the panes, and no handle. The answer stands directly
+"Check link". The boxes have round corners of 12 px, like the panes, and no handle. They grow with their text, so a long link or
+checksum is always seen whole. The answer stands directly
 below the button. It is a title in words, such as "Ready for several networks", then the explanation, the next
 step, the file and the button "Start download". Below them is one row for each network: a round mark in the
 colour of its lantern, name, size, and the outcome in words. The scene is on the right, or above the form on a
@@ -351,7 +367,7 @@ downloads at the same time. Below them are the quality level (Auto, High, Medium
 which are saved in the browser. Each change says "Saved" beside the field.
 
 ## What the API must add
-Parts 1 to 6 are built. They are described in [api.md](api.md).
+Points 1 to 7 are built. They are described in [api.md](api.md).
 
 **Needed for this design**
 1. **`sha256` of the finished file**, `null` until the download is `completed` and always `null` after a

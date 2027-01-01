@@ -187,6 +187,10 @@ test("the words say what the picture shows", () => {
   assert.ok(glassText(item, new PieceMap(1200), null).startsWith("1,200 pieces. Each pane stands for about 3")); // prettier-ignore
   const some = mapOf(3, { pieces: [[0, 1, 3, 2], [1, 1, 1, 2]], fetching: [[1, 2, 5]] }); // prettier-ignore
   assert.equal(glassText(item, some, 2), "Network 2 brought 1 piece, and is fetching 1. They have a light edge."); // prettier-ignore
+  // A file without parts, and two networks that could bring it.
+  const whole = new PieceMap(0);
+  assert.match(glassText({ ...item, done_bytes: 5 }, whole, null), /one go, so only one network/);
+  assert.equal(glassText({ ...item, done_bytes: 0 }, whole, null), "");
   assert.equal(glassText(item, some, null), "");
 });
 

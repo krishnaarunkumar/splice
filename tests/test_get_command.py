@@ -108,6 +108,22 @@ async def test_result_of_the_checksum(
         assert "Try again" not in output.out
 
 
+@pytest.mark.parametrize(("kind", "name"), [("md5", "MD5"), ("sha1", "SHA-1")])
+async def test_weak_checksum_is_not_called_verified(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], kind: str, name: str
+) -> None:
+    server = FileServer(random_file())
+    checksum = Checksum(kind, hashlib.new(kind, server.data).hexdigest())
+    async with serve(server.handle) as base:
+        request = DownloadRequest(f"{base}/f.bin", tmp_path, checksum=checksum)
+        system = linux_system(tmp_path / "state")
+        code = await asyncio.to_thread(run_get, networks(1), system, request)
+    output = capsys.readouterr().out
+    assert code == 0
+    assert f"Matches the {name} checksum." in output
+    assert "Verified" not in output
+
+
 @pytest.mark.parametrize("given", [True, False])
 async def test_progress_of_reading_the_file(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, given: bool

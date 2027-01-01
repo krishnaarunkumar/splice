@@ -10,6 +10,7 @@ import {
   drawLevel,
   drawPool,
   drawPour,
+  glowOf,
   glowPicture,
   type PaneShape,
   POUR,
@@ -41,6 +42,7 @@ import {
   brushOf,
   clamp,
   mix,
+  newSheet,
   type Point,
   resize,
   smooth,
@@ -104,6 +106,8 @@ const STREAM_FADE = 1.1;
 const GLINT = 0.45;
 const WIDEST_WITHOUT_CHIP = 1920;
 const LONG_BREAK = 0.5;
+/** Soft light looks the same on a sheet with a quarter of the width, and costs little. */
+const SOFT = 4;
 /** The edge of a pane that was compared, and of one that was only read. */
 const COMPARED = "#f0cf86";
 const READ = "#a99d8c";
@@ -134,6 +138,8 @@ export class Workshop {
   private reached = new Set<number>();
   private pours = new Map<number, Pour>();
   private glints: { pane: number; at: number }[] = [];
+  /** All soft lights of one frame. Each at full size took most of the time. */
+  private softLight = newSheet(1, 1);
   private readonly glows = new Map<string, HTMLCanvasElement>();
   private checked = 0;
   private watched: number | null = null;
@@ -490,6 +496,7 @@ export class Workshop {
     };
     const wall = resize(this.wall, { x: 0, y: 0, ...size }, Math.min(this.ratio, 1.5));
     resize(this.flow, this.near, this.ratio);
+    this.softLight = newSheet(this.flow.width / SOFT, this.flow.height / SOFT);
     paintWall(wall, size, this.glass, data.networks.map(({ dye }) => dye));
     this.onGlass(wall, () => paintBarsOf(wall, this.shapes));
     this.hideWindow();
@@ -814,18 +821,61 @@ export class Workshop {
   }
 
   private drawPours(g: Brush): void {
-    // The lights of many panes add up, and would hide the window.
-    const light = 1 / (1 + Math.max(0, this.pours.size - 4) * 0.2);
+    this.drawGlows(g);
     for (const [pane, pour] of this.pours) {
-      const dye = this.dyeFor(pour.network);
-      let glow = this.glows.get(dye.main);
-      if (!glow) {
-        glow = glowPicture(blend(dye.light, "#ffa64a", 0.55));
-        this.glows.set(dye.main, glow);
-      }
       const shape = this.shapes[pane] as PaneShape;
-      drawPour(g, shape, pour.from, this.clock - pour.at, dye, glow, light);
+      drawPour(g, shape, pour.from, this.clock - pour.at, this.dyeFor(pour.network));
     }
+  }
+
+  private drawGlows(g: Brush): void {
+    const soft = this.softLight;
+    // The lights of many panes add up, and would hide the window.
+    const less = 1 / (1 + Math.max(0, this.pours.size - 4) * 0.2);
+    let [left, top, right, foot] = [Infinity, Infinity, -Infinity, -Infinity];
+    soft.setTransform(1, 0, 0, 1, 0, 0);
+    for (const [pane, pour] of this.pours) {
+      const shape = this.shapes[pane] as PaneShape;
+      const glow = glowOf(shape, this.clock - pour.at);
+      if (!glow) {
+        continue;
+      }
+      if (left === Infinity) {
+        soft.clearRect(0, 0, soft.canvas.width, soft.canvas.height);
+        soft.globalCompositeOperation = "lighter";
+      }
+      const scale = this.ratio / SOFT;
+      const r = glow.r * this.glass.R * scale;
+      const x = (this.glass.x + shape.middle[0] * this.glass.R - this.near.x) * scale;
+      const y = (this.glass.y + shape.middle[1] * this.glass.R - this.near.y) * scale;
+      soft.globalAlpha = glow.light * less;
+      soft.drawImage(this.glowFor(pour.network), x - r, y - r, r * 2, r * 2);
+      [left, top] = [Math.min(left, x - r), Math.min(top, y - r)];
+      [right, foot] = [Math.max(right, x + r), Math.max(foot, y + r)];
+    }
+    if (left === Infinity) {
+      return;
+    }
+    // Only the part with light, because the whole sheet would cost more.
+    left = Math.max(0, Math.floor(left));
+    top = Math.max(0, Math.floor(top));
+    const width = Math.min(soft.canvas.width, Math.ceil(right)) - left;
+    const height = Math.min(soft.canvas.height, Math.ceil(foot)) - top;
+    g.save();
+    g.setTransform(SOFT, 0, 0, SOFT, 0, 0);
+    g.globalCompositeOperation = "lighter";
+    g.drawImage(soft.canvas, left, top, width, height, left, top, width, height);
+    g.restore();
+  }
+
+  private glowFor(network: number): HTMLCanvasElement {
+    const dye = this.dyeFor(network);
+    let glow = this.glows.get(dye.main);
+    if (!glow) {
+      glow = glowPicture(blend(dye.light, "#ffa64a", 0.55));
+      this.glows.set(dye.main, glow);
+    }
+    return glow;
   }
 
   private drawFallingPanes(g: Brush): void {

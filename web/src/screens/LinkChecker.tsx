@@ -73,7 +73,7 @@ function LinkForm({ isLive }: { isLive: boolean }) {
       <Field
         box={linkBox}
         label="Link"
-        rows={2}
+        isLarge
         value={link}
         placeholder="https://"
         problem={state.linkProblem}
@@ -84,8 +84,7 @@ function LinkForm({ isLive }: { isLive: boolean }) {
       <Field
         box={checksumBox}
         label="Checksum, optional"
-        help="A code from the site of the file. It proves that your copy is exact."
-        rows={1}
+        help="A code from the site of the file. Splice compares your copy with it."
         value={checksum}
         problem={state.checksumProblem}
         isLocked={isStarting}

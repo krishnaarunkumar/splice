@@ -22,7 +22,7 @@ from downloader.engine.local import LocalSystem
 from downloader.engine.models import DownloadError, DownloadRequest
 from downloader.engine.resume import ResumeOptions
 from downloader.engine.states import DownloadState
-from downloader.engine.storage import ChecksumMismatchError
+from downloader.engine.storage import WEAK_CHECKSUMS, ChecksumMismatchError
 from downloader.netif.command import flatten_errors
 from downloader.netif.source import (
     Platform,
@@ -153,7 +153,9 @@ def format_network_totals(networks: Sequence[NetworkProgress]) -> list[str]:
 
 
 def _verdict(result: DownloadResult) -> str:
-    """Never call a file verified if nothing was compared."""
+    """Never call a file verified if nothing was compared, or only a weak checksum."""
+    if weak := WEAK_CHECKSUMS.get(result.verified or ""):
+        return f"Matches the {weak} checksum."
     if result.verified:
         return f"Verified: the {result.verified} checksum is right."
     text = "Complete, checksum not provided."

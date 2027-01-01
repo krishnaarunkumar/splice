@@ -1,8 +1,9 @@
 # Milestone 6: the dashboard
 
-Parts 1 to 7 are built: what the API was missing for the design, serving the built page, the
+Parts 1 to 8 are built: what the API was missing for the design, serving the built page, the
 development page, the base of the dashboard with its live connection, the glass window while
-downloading, the endings with the buttons of a file, and the link checker with its scene.
+downloading, the endings with the buttons of a file, the link checker with its scene,
+and a final review.
 The page of the link checker needed no Python code. Its scene needed two small additions.
 
 ## 1. Summary
@@ -30,6 +31,9 @@ colour a new download would give each connected network, so the lanterns of the 
 A link check that gets no answer now says why: a dead network, a DNS problem, a server that is down or a slow
 server. Before, a silent DNS server was reported as "name was not found" or "No answer in time".
 
+The final review changed one thing in Python: after a match with MD5 or SHA-1, the command says "Matches the MD5
+checksum" and no longer "Verified".
+
 ## 2. Files
 All are in `src/downloader/`. `api/static.py`, `api/add.py`, `netif/stage.py`, `netif/landmarks.py` and `probe/cause.py` are new, and the others were changed.
 
@@ -43,7 +47,7 @@ All are in `src/downloader/`. `api/static.py`, `api/add.py`, `netif/stage.py`, `
 | `engine/downloader.py` | Always reads the file at the end; gives the piece map |
 | `engine/whole.py` | Remembers which network delivered a file in one go |
 | `engine/manager.py` | Passes the piece map on |
-| `engine/command.py` | Says "Reading the file for its fingerprint" if nothing is compared |
+| `engine/command.py` | Says "Reading the file for its fingerprint" if nothing is compared, and does not call a file verified after MD5 or SHA-1 |
 | `engine/states.py` | Only a comment: when `completed` can follow `downloading` |
 | `store/migrations.py` | Migration 4: `sha256`, `checksum_result` and `completed_at` |
 | `store/models.py`, `store/downloads.py` | Keep and load these three |
@@ -84,11 +88,12 @@ milestone files that named changed functions.
 | `remove_second_name` | New | Removes the `.part` name if it is the same file as the finished one | two paths | `Download._finish_without_network` |
 | `_compare` | New | Raises `ChecksumMismatchError` with both values | checksum, found digits | `read_fingerprint` |
 
+`WEAK_CHECKSUMS` (new) holds the names of SHA-1 and MD5, as they are shown. `_verdict` uses it.
+
 ### `engine/local.py` and `engine/local_linux.py`
 | Name | New or changed | What it does | Input → output | Called by |
 | --- | --- | --- | --- | --- |
 | `Disk.lower_priority` (protocol), `LinuxDisk.lower_priority` | New | Gives the calling thread the lowest priority | none | the thread of `read_fingerprint`, when it starts |
-
 | `Disk.move_to_free_name` (protocol), `LinuxDisk.move_to_free_name` | New | Renames, but never replaces a file | two paths → done, or name taken | `storage.move_to_free_name` |
 | `_rename_to_free_name` | New | `renameat2` with `RENAME_NOREPLACE` | two paths | `LinuxDisk.move_to_free_name` |
 | `_link_to_free_name` | New | The second way: a hard link, then the old name is removed | two paths | `LinuxDisk.move_to_free_name` |
@@ -125,6 +130,7 @@ Removed: `remove_placeholder`.
 | `WholeDownload.run` | Changed | Remembers the network that delivered the file, in `network` | none | `_in_one_go` |
 | `DownloadManager.piece_map` | Changed, was `pieces` | Gives a `PieceMap` | ID → `PieceMap` | `Routes.show`, `LiveUpdates._show` |
 | `format_progress` | Changed | Other words if there is no checksum | `Progress` → lines | `ProgressPrinter.show` |
+| `_verdict` | Changed | "Verified" only for SHA-256 and SHA-512. For the others "Matches the MD5 checksum" or the same with SHA-1 | `DownloadResult` → text | `_summary` |
 
 ### `store/`
 | Name | New or changed | What it does | Input → output | Called by |
@@ -231,6 +237,7 @@ Removed: `remove_placeholder`.
 - `test_live.py`: one network answers, and its message comes while the other one still waits. Without `watch`
   nothing is sent.
 - `test_store.py` and `test_api.py`: the expected colours are exactly those that the next download gives.
+- `test_get_command.py`: a match with MD5 or SHA-1 is named, and the word "Verified" is not there.
 - New cases in `test_api.py`, `test_pieces.py`, `test_store.py`, `test_resume.py`, `test_storage.py` and
   `test_get_command.py`.
 
@@ -290,7 +297,7 @@ Removed: `remove_placeholder`.
    treats it like the page.
 3. When the request is over, `LoginStore.log_out` makes the cookie invalid, also after an error.
 
-The cause of no answer:
+**The cause of no answer**
 1. `check_network` asks up to three times. During each try, `stage_tracing` records the stage in the `Trace`.
 2. A timeout goes to `out_of_time`: looking up is a DNS problem, connecting is no connection, and connected is a slow server.
 3. For the first two, `find_cause` calls `reaches_internet`. If no landmark answers, the network is dead, and the
@@ -329,6 +336,9 @@ The cause of no answer:
   strangers need no files.
 - **Our own list of file types.** The list of the system is different on each computer, and a browser
   refuses a script with the wrong type.
+- **MD5 and SHA-1 never say "Verified".** Somebody can prepare two different files with the same code, so a match only
+  shows that nothing was damaged by accident. The API still sends `matches` and the name of the algorithm in
+  `checksum`. The page finds the right words with both, so it needs no new value.
 - **One read for both checksums.** A second read for another algorithm would take twice as long.
 - **A thread of its own with the lowest priority.** The shared threads write the pieces of other
   downloads, so a long read must not take one of them. Measured with three files being read at once,

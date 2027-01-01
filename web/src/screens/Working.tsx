@@ -21,7 +21,7 @@ import { FileButtons } from "../parts/FileButtons.tsx";
 import { useReducedMotion } from "../parts/useReducedMotion.ts";
 import { Seal } from "../parts/Seal.tsx";
 import { useOrders } from "../live.ts";
-import { glassOf, glassText, type Joined, percentsOf } from "../shownGlass.ts";
+import { glassOf, glassText, isInOneGo, type Joined, percentsOf } from "../shownGlass.ts";
 import {
   amountText,
   leftText,
@@ -148,7 +148,7 @@ export function Working(props: Props) {
             onUse={() => onShow(download)}
           />
           {onLeave && (
-            <button type="button" className="plain-button" onClick={onLeave}>
+            <button type="button" className="plain-button text-base" onClick={onLeave}>
               Back to all files
             </button>
           )}
@@ -166,6 +166,7 @@ export function Working(props: Props) {
               network={network}
               isLive={isLive}
               hasAll={download.state === "verifying"}
+              isInOneGo={isInOneGo(download, map)}
               share={isComplete ? (shares[i] ?? 0) : null}
               watched={watched}
               onWatch={() => watch(network.id)}
@@ -200,6 +201,8 @@ function Progress({ download, map, isLive, networks, watched }: ProgressProps) {
     isRunning && isLive && speed
       ? [speedText(speed), leftText(download)].filter(Boolean).join(", ")
       : "";
+  // Without any number above it, this is the main text.
+  const isAlone = total_bytes === null && done_bytes === 0;
   const words = isRunning
     ? isLive
       ? glassText(download, map, watched, networks)
@@ -217,7 +220,7 @@ function Progress({ download, map, isLive, networks, watched }: ProgressProps) {
         <p className={percent === null ? "amount alone" : "amount"}>{amount}</p>
       )}
       {isRunning && <p className="left">{rate}</p>}
-      <p role="status" className={isFailed ? "failure" : "state"}>
+      <p role="status" className={isFailed ? "failure" : isAlone ? "state alone" : "state"}>
         {words}
       </p>
       {read !== null && <ProgressLine percent={read} name="Reading the finished file" />}
@@ -240,7 +243,7 @@ function Ending({ download, verdict, isNew }: EndingProps) {
   const [isLate] = useState(isNew);
   const { kind, title, text } = verdict;
   const { sha256, error } = download;
-  const window = kind === "verified" ? "This window" : "The pale window";
+  const window = kind === "plain" ? "The pale window" : "This window";
   return (
     <div role="status" className={`verdict ${kind} ${isLate ? "late" : ""}`}>
       <p className="title">{title}</p>
@@ -261,6 +264,8 @@ function Ending({ download, verdict, isNew }: EndingProps) {
 interface RowProps {
   /** Everything has arrived, so the last speeds say nothing any more. */
   hasAll: boolean;
+  /** Then the others are not asked again. */
+  isInOneGo: boolean;
   /** Percent of the file. null as long as it is not complete. */
   share: number | null;
   network: Joined;
@@ -269,7 +274,8 @@ interface RowProps {
   onWatch: () => void;
 }
 
-function NetworkRow({ network, isLive, hasAll, share, watched, onWatch }: RowProps) {
+function NetworkRow(props: RowProps) {
+  const { network, isLive, hasAll, isInOneGo, share, watched, onWatch } = props;
   const { speed, status, note, label } = network;
   const dye = dyeOf(network.color, network.pattern);
   const [number, unit] = speedText(speed ?? 0).split(" ");
@@ -279,6 +285,11 @@ function NetworkRow({ network, isLive, hasAll, share, watched, onWatch }: RowPro
     isWatched ? "watched" : watched === null ? "" : "behind",
     isOut ? "out" : "",
   ];
+  const rest = hasAll && !isOut
+    ? "Done"
+    : isInOneGo && status === "checking"
+      ? "Not needed"
+      : shareText(network);
   // The finished window has no streams, so there is nothing to watch.
   const Row = share === null ? "button" : "div";
   const use =
@@ -296,7 +307,7 @@ function NetworkRow({ network, isLive, hasAll, share, watched, onWatch }: RowPro
             {number} <small>{unit}</small>
           </span>
         ) : (
-          <span className="status">{!isLive ? "" : hasAll && !isOut ? "Done" : shareText(network)}</span>
+          <span className="status">{isLive && rest}</span>
         )}
         {/* React sets these from code, which the rules of the page allow. */}
         <i

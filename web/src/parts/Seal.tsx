@@ -7,7 +7,7 @@ const EDGE = Array.from({ length: TEETH * 2 }, (_, i) => {
   return `${(50 + r * Math.sin(angle)).toFixed(2)},${(50 - r * Math.cos(angle)).toFixed(2)}`;
 }).join(" ");
 
-/** Only for a file that matches its checksum. The words beside it say the same. */
+/** Only for a file that matches its SHA-256 or SHA-512. The words beside it say the same. */
 export function Seal() {
   return (
     <svg viewBox="0 0 100 100" aria-hidden className="seal">

@@ -9,7 +9,8 @@ Splice now records every download in a SQLite database and keeps the unfinished
 `.part` file. A download can be paused, resumed, cancelled, retried and removed, also
 after the program was killed. Before it continues, Splice checks the file on the disk
 and the file on the server, and an expired link can be replaced by a new one. At the
-end it compares the checksum and says "Verified" only if a value was given and is right.
+end it compares the checksum and says "Verified" only if a SHA-256 or SHA-512 was given and is right.
+For MD5 and SHA-1 it says "Matches the MD5 checksum" (since milestone 6).
 The link check now asks again when a network gives no answer, and shows the reason for
 each network that failed. No package was added.
 
@@ -230,7 +231,7 @@ Removed: `cut_to`, `publish`, `delete_unfinished_part` and `_abandon`.
 | --- | --- | --- | --- | --- |
 | `format_progress` | Changed | Shows the checksum progress | `Progress` → lines | `show` |
 | `ProgressPrinter._erase` | Changed | Starts at the first column, so `^C` leaves nothing behind | none | `tell`, `show` |
-| `_verdict` | New | "Verified" or "Complete, checksum not provided" | result → text | `_summary` |
+| `_verdict` | New | "Verified", "Matches the MD5 checksum" (or SHA-1), or "Complete, checksum not provided" | result → text | `_summary` |
 | `_summary` | Changed | Also the bytes that were already there | result, seconds → text | `_show_until_done` |
 | `open_store` (in `actions.py`) | New | Opens the database, corrects killed downloads | local → `DownloadStore` | every command with a database |
 | `hold_or_refuse` (in `actions.py`) | New | The lock, or a clear error | local, ID | the commands that change a download |

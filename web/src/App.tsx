@@ -14,7 +14,7 @@ import { Working } from "./screens/Working.tsx";
 import { lanternsOf } from "./shownLanterns.ts";
 import { useShown } from "./shown.ts";
 import { networksOf } from "./shownGlass.ts";
-import { isBusy } from "./words.ts";
+import { busyFirst, isBusy } from "./words.ts";
 
 /** The picture of the window is beside the text, or above it if the page is narrow. */
 const TEXT_PLACE: Record<Mode, string> = {
@@ -78,7 +78,7 @@ export function App() {
             map={map}
             networks={ofFile.named}
             earlierPieces={ofFile.earlierPieces}
-            others={[...state.downloads, ...state.completed].filter(
+            others={busyFirst([...state.downloads, ...state.completed]).filter(
               (item) => item.id !== shown.id,
             )}
             isLive={isLive}

@@ -5,7 +5,8 @@ interface Props {
   label: string;
   help?: string;
   placeholder?: string;
-  rows: number;
+  /** As high as two lines, also when it is empty. */
+  isLarge?: boolean;
   value: string;
   /** What is wrong with the value, in words. */
   problem: string | null;
@@ -16,7 +17,7 @@ interface Props {
 
 /** For long codes and links. They break anywhere, so that all of it can be seen. */
 export function Field(props: Props) {
-  const { box, label, help, rows, value, problem, isLocked, onChange, onEnter } = props;
+  const { box, label, help, isLarge, value, problem, isLocked, onChange, onEnter } = props;
   const id = useId();
   return (
     <div className="mb-3">
@@ -31,7 +32,7 @@ export function Field(props: Props) {
       <textarea
         ref={box}
         id={id}
-        rows={rows}
+        rows={1}
         value={value}
         placeholder={props.placeholder}
         readOnly={isLocked}
@@ -48,7 +49,8 @@ export function Field(props: Props) {
             onEnter();
           }
         }}
-        className="block w-full resize-none rounded-pane border border-edge bg-raised px-3 py-2 [overflow-wrap:anywhere] placeholder:text-soft aria-invalid:border-warn"
+        // It grows with its text. 48px is the smallest height that is easy to touch.
+        className={`${isLarge ? "min-h-17" : "min-h-12"} block w-full field-sizing-content resize-none rounded-pane border border-edge bg-raised px-3 py-2 [overflow-wrap:anywhere] placeholder:text-soft aria-invalid:border-warn`}
       />
       <p id={`${id}-problem`} role="alert" className="font-semibold text-pretty text-warn">
         {problem && <span className="block pt-2">{problem}</span>}

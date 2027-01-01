@@ -167,17 +167,14 @@ export function drawPour(
   from: Point,
   age: number,
   dye: Dye,
-  glow: HTMLCanvasElement,
-  light: number,
 ): void {
   const { box, middle } = pane;
-  const full = Math.hypot(box.right - box.left, box.foot - box.top) * 0.62;
+  const full = sizeOf(pane);
   const spread = smooth((age / POUR.spread) * 0.5 + 0.5) * 2 - 1;
   const cold = clamp((age - 0.3) / POUR.cool);
   const x = mix(from[0], middle[0], spread);
   const y = mix(from[1], middle[1], spread);
   const r = mix(pane.pool, full * 1.2, spread);
-  drawGlow(g, middle, full * 2.2, light * brightness(age), glow);
   g.save();
   g.globalAlpha = 1 - smooth((age - POUR.set) / (POUR.end - POUR.set));
   g.clip(pane.path);
@@ -202,15 +199,14 @@ export function drawPour(
   g.restore();
 }
 
-/** Its light falls on the stone around it. */
-function drawGlow(g: Brush, [x, y]: Point, r: number, light: number, glow: HTMLCanvasElement) {
-  if (light > 0.01) {
-    g.save();
-    g.globalCompositeOperation = "lighter";
-    g.globalAlpha = light * 0.75;
-    g.drawImage(glow, x - r, y - r, r * 2, r * 2);
-    g.restore();
-  }
+function sizeOf({ box }: PaneShape): number {
+  return Math.hypot(box.right - box.left, box.foot - box.top) * 0.62;
+}
+
+/** Glass that was just poured lights the stone around it. Null if it is too weak. */
+export function glowOf(pane: PaneShape, age: number): { r: number; light: number } | null {
+  const light = brightness(age) * 0.75;
+  return light > 0.0075 ? { r: sizeOf(pane) * 2.2, light } : null;
 }
 
 function brightness(age: number): number {
