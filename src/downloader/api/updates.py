@@ -21,6 +21,7 @@ from downloader.api.output import (
     Json,
     changed_runs,
     download_fields,
+    map_fields,
     network_fields,
     piece_runs,
 )
@@ -267,9 +268,9 @@ class LiveUpdates:
         if old is not None and old.view == view and not runs_here:
             # Its pieces are in the database, and they are the same too.
             return old
-        pieces = await self._manager.pieces(view.record.id)
-        fields = {**download_fields(view), "piece_count": len(pieces)}
-        return _Shown(view, fields, pieces)
+        found = await self._manager.piece_map(view.record.id)
+        fields = {**download_fields(view), **map_fields(found)}
+        return _Shown(view, fields, found.pieces)
 
     async def _just_ended(self, old: _State, new: _State) -> dict[int, _Shown]:
         """The last state of those that went into the history since the last look."""

@@ -27,7 +27,7 @@ _STOPPED = frozenset({_S.PAUSED, _S.FAILED, _S.CANCELLED})
 _ALLOWED: dict[DownloadState, frozenset[DownloadState]] = {
     _S.QUEUED: _STOPPED | {_S.CHECKING},
     _S.CHECKING: _STOPPED | {_S.DOWNLOADING, _S.WAITING_FOR_NETWORK},
-    # Without a checksum there is nothing to verify, so COMPLETED can follow.
+    # COMPLETED follows only after a kill, if the file already has its final name.
     _S.DOWNLOADING: _STOPPED | {_S.WAITING_FOR_NETWORK, _S.VERIFYING, _S.COMPLETED},
     _S.WAITING_FOR_NETWORK: _STOPPED | {_S.CHECKING, _S.DOWNLOADING},
     _S.VERIFYING: _STOPPED | {_S.COMPLETED},

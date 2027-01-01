@@ -2,14 +2,14 @@
 
 import asyncio
 import json
-from collections.abc import AsyncIterator, Callable
+from collections.abc import AsyncIterator
 from datetime import date
 from pathlib import Path
 
 import aiohttp
 import pytest
 from aiohttp import WSCloseCode, WSServerHandshakeError, web
-from api_fakes import Browser, Json, browsing
+from api_fakes import Browser, Dashboard, Json, browsing
 from engine_fakes import FileServer, is_check, random_file
 
 from downloader.api import updates
@@ -45,51 +45,6 @@ async def files() -> HeldFiles:
 async def browser(tmp_path: Path, files: HeldFiles) -> AsyncIterator[Browser]:
     async with browsing(tmp_path, files) as browser:
         yield browser
-
-
-class Dashboard:
-    """Does with the messages what docs/api.md tells a page to do."""
-
-    def __init__(self, page: aiohttp.ClientWebSocketResponse) -> None:
-        self.page = page
-        self.number = -1
-        self.networks: list[Json] = []
-        self.downloads: dict[int, Json] = {}
-        self.messages: list[Json] = []
-        self.gone: dict[int, Json | None] = {}
-
-    async def read(self) -> Json:
-        message: Json = await self.page.receive_json(timeout=5)
-        self.messages.append(message)
-        if message["type"] == "snapshot":
-            self.downloads = {}
-        else:
-            assert message["type"] == "changes"
-            assert message["seq"] == self.number + 1
-        self.number = message["seq"]
-        self.networks = message.get("networks", self.networks)
-        for change in message.get("downloads", []):
-            self._apply(change)
-        for number in message.get("gone", []):
-            self.gone[number] = self.downloads.pop(number, None)
-        return message
-
-    def _apply(self, change: Json) -> None:
-        shown = self.downloads.setdefault(change["id"], {})
-        runs = change.pop("pieces", None)
-        if "piece_count" in change:
-            shown["map"] = [None] * change["piece_count"]
-        shown.update(change)
-        for first, count, *look in runs or []:
-            shown["map"][first : first + count] = [look] * count
-
-    async def until(self, check: Callable[[], object]) -> None:
-        async with asyncio.timeout(10):
-            while not check():
-                await self.read()
-
-    def state(self, number: int) -> object:
-        return self.downloads.get(number, {}).get("state")
 
 
 async def save_progress(

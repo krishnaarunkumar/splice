@@ -9,7 +9,7 @@ from enum import Enum, auto
 from pathlib import Path
 
 from downloader.engine.models import Checksum, DownloadError, ErrorCode, FileVersion
-from downloader.engine.pieces import ShownPiece, show_saved, split_file
+from downloader.engine.pieces import PieceMap, show_saved, split_file
 from downloader.engine.storage import PartFile, PartProblem, reopen_part_file
 from downloader.probe.headers import clean
 from downloader.probe.models import NetworkCheck
@@ -58,7 +58,7 @@ class Existing:
     def is_whole(self) -> bool:
         return self.done_bytes == self.part.version.size
 
-    def show(self) -> list[ShownPiece]:
+    def show(self) -> PieceMap:
         return show_part(self.part, self.pieces)
 
     def open(self, *, same_file: bool) -> PartFile:
@@ -96,11 +96,12 @@ class Existing:
                 )
 
 
-def show_part(part: PartRecord, completed: Mapping[int, int]) -> list[ShownPiece]:
+def show_part(part: PartRecord, completed: Mapping[int, int]) -> PieceMap:
     size, piece_size = part.version.size, part.piece_size
     if size is None or piece_size is None:
-        return []
-    return show_saved(len(split_file(size, piece_size)), completed)
+        return PieceMap()
+    count = len(split_file(size, piece_size))
+    return PieceMap(show_saved(count, completed), piece_size)
 
 
 class Match(Enum):

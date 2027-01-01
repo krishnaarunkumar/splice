@@ -189,7 +189,7 @@ not listed.
 | `sync_part`, `sync_folder` | New | Make data and names safe, explain errors | part or folder, disk | `Checkpoint._sync`, `_publish`; `open_part_file` |
 | `reserve_name`, `move_to_reserved` | New | Take a free final name, then rename; replace `publish` | part → path; part, path | `_publish` |
 | `open_part_file` | Changed | Creates or reopens, records, closes; never deletes | function, disk, function that records → `PartFile` | `_open_part`, `_reopen` |
-| `verify_checksum` | Changed | Reports how much it has read; the error shows both values | part, checksum, function for progress | `_complete` |
+| `verify_checksum` | Changed, `read_fingerprint` since milestone 6 | Reports how much it has read; the error shows both values | part, checksum, function for progress | `_complete` |
 
 Removed: `cut_to`, `publish`, `delete_unfinished_part` and `_abandon`.
 
@@ -222,7 +222,7 @@ Removed: `cut_to`, `publish`, `delete_unfinished_part` and `_abandon`.
 | `Download._delete_old_part` | New | For `--restart`, only after the link works | none | `_in_pieces`, `_in_one_go` |
 | `Download._checkpoint` | New | Builds the `Checkpoint` | part, function → `Checkpoint` | `_in_pieces`, `_in_one_go` |
 | `Download._complete` | Changed | Checksum with progress, then `_publish` | part → path | `_in_pieces`, `_in_one_go`, `_finish_without_network` |
-| `Download._show_verified` | New | Remembers how much was read | bytes | `verify_checksum` |
+| `Download._show_verified` | New | Remembers how much was read | bytes | `read_fingerprint` |
 | `Download._publish` | New | Sync, record the name, rename, sync the folder, record completed | part → path | `_complete` |
 
 ### `engine/command.py`
@@ -344,9 +344,9 @@ Removed: `cut_to`, `publish`, `delete_unfinished_part` and `_abandon`.
 4. A worker calls `_store`, which writes the piece and calls `Checkpoint.add`.
 5. `Checkpoint._save_now` takes all waiting pieces, calls `_sync`, then `save_progress`.
    Only then does `PieceBoard.finish` count them as done.
-6. After the last piece, `_complete` calls `verify_checksum`, and `_publish` syncs the
-   file, records the final name, renames the file, syncs the folder and records
-   `completed`.
+6. After the last piece, `_complete` calls `read_fingerprint` (until milestone 6:
+   `verify_checksum`), and `_publish` syncs the file, records the final name, renames the
+   file, syncs the folder and records `completed`.
 
 **Resume**
 1. `run_continue` calls `continue_file`, which checks the state and starts the same
@@ -416,6 +416,7 @@ moves the usage and deletes the rest in one transaction.
   `--same-file` or `--restart`.
 - **One terminal cannot pause a download that runs in another one.**
 - **A download in one go,** from a server that cannot send parts, cannot be continued.
+  Since milestone 6 it can be paused and continued once all of its bytes are there.
 - **After a kill,** up to 3 seconds of data usage are missing. Around midnight, up to 3
   seconds may count for the next day.
 - **A checksum can only be given with `get`,** not later.

@@ -20,6 +20,8 @@ from downloader.engine.local_linux import linux_system
 from downloader.netif.source import Platform
 
 type Json = dict[str, Any]
+# docs/api.md: a pane is full only when all its pieces are safe on the disk.
+ALMOST_FULL = 0.95
 
 
 @dataclass
@@ -96,6 +98,71 @@ class Browser:
 
     async def until_state(self, number: int, state: str) -> Json:
         return await self.until(number, lambda found: found["state"] == state)
+
+
+class Dashboard:
+    """Does with the messages what docs/api.md tells a page to do."""
+
+    def __init__(self, page: aiohttp.ClientWebSocketResponse) -> None:
+        self.page = page
+        self.number = -1
+        self.networks: list[Json] = []
+        self.downloads: dict[int, Json] = {}
+        self.messages: list[Json] = []
+        self.gone: dict[int, Json | None] = {}
+
+    async def read(self) -> Json:
+        message: Json = await self.page.receive_json(timeout=5)
+        self.messages.append(message)
+        if message["type"] == "snapshot":
+            self.downloads = {}
+        else:
+            assert message["type"] == "changes"
+            assert message["seq"] == self.number + 1
+        self.number = message["seq"]
+        self.networks = message.get("networks", self.networks)
+        for change in message.get("downloads", []):
+            self._apply(change)
+        for number in message.get("gone", []):
+            self.gone[number] = self.downloads.pop(number, None)
+        return message
+
+    def _apply(self, change: Json) -> None:
+        shown = self.downloads.setdefault(change["id"], {})
+        runs = change.pop("pieces", None)
+        if "piece_count" in change:
+            shown["map"] = [None] * change["piece_count"]
+        shown.update(change)
+        for first, count, *look in runs or []:
+            shown["map"][first : first + count] = [look] * count
+
+    async def until(self, check: Callable[[], object]) -> None:
+        async with asyncio.timeout(10):
+            while not check():
+                await self.read()
+
+    def state(self, number: int) -> object:
+        return self.downloads.get(number, {}).get("state")
+
+    def level(self, number: int, pane: range) -> float:
+        """How full a pane is drawn. It can stand for several pieces."""
+        shown = self.downloads[number]
+        states = [shown["map"][index][0] for index in pane]
+        if all(state == 3 for state in states):
+            return 1.0
+        received: dict[int, int] = {}
+        for piece, _, count in shown["fetching"]:
+            # Two networks may race for it. Only one of them will deliver it.
+            received[piece] = max(received.get(piece, 0), count)
+        sizes = [
+            min(shown["piece_size"], shown["total_bytes"] - index * shown["piece_size"])
+            for index in pane
+        ]
+        have = sum(
+            size if state in (2, 3) else received.get(index, 0)
+            for index, state, size in zip(pane, states, sizes, strict=True)
+        )
+        return min(have / sum(sizes), ALMOST_FULL)
 
 
 def new_session(cookie: str | None) -> aiohttp.ClientSession:

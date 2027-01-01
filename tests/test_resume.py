@@ -33,6 +33,7 @@ from downloader.engine.resume import (
 from downloader.engine.states import DownloadState
 from downloader.netif.models import NetworkInterface
 from downloader.store.downloads import DownloadStore
+from downloader.store.models import ChecksumResult
 
 SAME_FILE = ResumeOptions(same_file=True)
 RESTART = ResumeOptions(restart=True)
@@ -369,7 +370,11 @@ async def test_kill_just_after_the_rename(
                 await (await item.again()).run()
         server.requests.clear()
         result = await (await item.again()).run()
-        assert (await item.record()).state is DownloadState.COMPLETED
+        record = await item.record()
+        assert record.state is DownloadState.COMPLETED
+        # Recorded before the rename, so the file is not read a second time.
+        assert record.sha256 == hashlib.sha256(server.data).hexdigest()
+        assert record.checksum_result is ChecksumResult.NOT_GIVEN
     check_saved(result, server)
     assert result.path.name == "file.bin"
     assert server.requests == []

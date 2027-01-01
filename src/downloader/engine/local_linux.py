@@ -2,10 +2,14 @@
 
 import errno
 import os
+import threading
 from pathlib import Path
 
 from downloader.engine.local import LocalSystem
 from downloader.store.locks_linux import FileLocks
+
+# 0 is normal and 19 is the lowest. Idle processors are still used in full.
+_LOW_PRIORITY = 19
 
 
 class LinuxDisk:
@@ -23,6 +27,13 @@ class LinuxDisk:
                 raise
         finally:
             os.close(descriptor)
+
+    def lower_priority(self) -> None:
+        # Linux gives every thread its own priority. Some disk schedulers follow it too.
+        thread = threading.get_native_id()
+        now = os.getpriority(os.PRIO_PROCESS, thread)
+        # The user may have started Splice with `nice`. Going back up is not allowed.
+        os.setpriority(os.PRIO_PROCESS, thread, max(now, _LOW_PRIORITY))
 
 
 def linux_system(state_folder: Path) -> LocalSystem:

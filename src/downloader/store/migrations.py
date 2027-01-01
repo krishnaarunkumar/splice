@@ -143,8 +143,15 @@ _THIRD = (
     "ALTER TABLE downloads ADD COLUMN error_code TEXT",
 )
 
+# How a download ended. All are NULL for downloads that ended before this change.
+_FOURTH = (
+    "ALTER TABLE downloads ADD COLUMN sha256 TEXT",
+    "ALTER TABLE downloads ADD COLUMN checksum_result TEXT",
+    "ALTER TABLE downloads ADD COLUMN completed_at TEXT",
+)
+
 # Migration 1 is the first item. Add new ones at the end.
-MIGRATIONS: Sequence[Sequence[str]] = (_FIRST, _SECOND, _THIRD)
+MIGRATIONS: Sequence[Sequence[str]] = (_FIRST, _SECOND, _THIRD, _FOURTH)
 
 
 @contextmanager

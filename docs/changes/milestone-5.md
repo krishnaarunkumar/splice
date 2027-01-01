@@ -154,7 +154,7 @@ The caller holds the lock of the download, except for the first two.
 | `DownloadManager.active`, `history` | New | All unfinished ones, without asking again about known ones; a page of the finished ones | known views; before, limit → views | `Routes.list_downloads`, `LiveUpdates._read`; `Routes.show_history` |
 | `DownloadManager.take_ended` | New | Which ones stopped running since the last call | none → IDs | `LiveUpdates._look` |
 | `DownloadManager._without_us` | New | The true state of one that says it runs, but not here | record → record | `_view`, `_only_action` |
-| `DownloadManager.pieces` | New | The piece map | ID → pieces | `Routes.show` |
+| `DownloadManager.piece_map` (until milestone 6: `pieces`) | New | The piece map | ID → `PieceMap` | `Routes.show` |
 | `DownloadManager.create` | New | Records a download and queues it | request → view | `Routes.create` |
 | `DownloadManager.pause`, `_pause_waiting` | New | Pause and wait until it is saved; one that is still queued | ID → view | `Routes.pause`; `pause` |
 | `DownloadManager.resume`, `retry`, `_continue` | New | Queue a stopped download again | ID, options, networks → view | `Routes.resume`, `Routes.retry`; both |
@@ -176,8 +176,8 @@ The caller holds the lock of the download, except for the first two.
 | `Members.restore` | New | Adds a network of an earlier run | record, usage | `restore_members` |
 | `Member` | Changed | Has a `NetworkRecord`; `id` and `name` are properties | - | `Members` |
 | `ShownState` (enum), `ShownPiece` (dataclass) | New | What the piece map shows for one piece | - | `PieceBoard.show`, `show_saved` |
-| `PieceBoard.show`, `_show` | New | The piece map of a running download | none → pieces | `Download.pieces` |
-| `show_saved`, `show_part`, `Existing.show` | New | The piece map from what is recorded | count or `PartRecord`, networks by piece → pieces | `show_part`; `DownloadManager.pieces`, `Existing.show`; `Download.pieces` |
+| `PieceBoard.show`, `_show` | New | The piece map of a running download | none → pieces | `Download.piece_map` |
+| `show_saved`, `show_part`, `Existing.show` | New | The piece map from what is recorded | count or `PartRecord`, networks by piece → pieces | `show_part`; `DownloadManager.piece_map`, `Existing.show`; `Download.piece_map` |
 | `PieceBoard`, `Attempt` | Changed | Use network numbers; remember whose data was used | - | as before |
 | `Checkpoint.add`, `Checkpoint._save_now`, `Checkpoint._new_usage` | Changed | Use members instead of names | member, size, piece | as before |
 | `Supervisor._apply` | Changed | Finds the member of each new network | found networks, group | `_watch` |
@@ -186,7 +186,7 @@ The caller holds the lock of the download, except for the first two.
 | `_OtherNetworkError` | New | The interface has another Wi-Fi now | - | `_find`, `run` |
 | `progress_of`, `restore_members`, `saved_progress` | New | Progress of one network; the networks of earlier runs; progress of a stopped download | member; store, record | `Download.progress`; `Download._restore`; `DownloadManager._view` |
 | `NetworkProgress` | Changed | Also the number and label of the network | - | `progress_of` |
-| `Download.pieces` | New | The piece map | none → pieces | `DownloadManager.pieces` |
+| `Download.piece_map` (until milestone 6: `pieces`) | New | The piece map | none → `PieceMap` | `DownloadManager.piece_map` |
 | `_explain` | Changed | Was `_failure_text`; now also gives the code | error → text, code | `Download.run` |
 | `Download._run` | Changed | Restores first, so that a running download never shows 0 | as before | as before |
 | `Download._check_link` | New | Waits for a network and checks the link; waits again if the last network left in between | none → `LinkReport` | `_run` |
@@ -332,7 +332,7 @@ the manager (`open_manager`) and answers requests (`_answering`).
 closes them. Then no request is answered any more, and the database is closed.
 
 **Live updates:** `LiveUpdates.handle` → `_joined` adds the page and wakes `run`. `_look` calls
-`_read` (`DownloadManager.active`, `DownloadManager.pieces`, `NetworkWatch.views`), compares it
+`_read` (`DownloadManager.active`, `DownloadManager.piece_map`, `NetworkWatch.views`), compares it
 with the state before (`_changes`) and puts one text into the queue of each page. `_send` of
 each page takes it from there.
 

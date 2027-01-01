@@ -21,8 +21,8 @@ from downloader.engine.storage import (
     numbered_name,
     open_part_file,
     parse_checksum,
+    read_fingerprint,
     reserve_name,
-    verify_checksum,
     write_at,
 )
 from downloader.engine.tasks import finish_first
@@ -115,13 +115,13 @@ async def test_checksum(tmp_path: Path) -> None:
     seen: list[int] = []
     async with opened(tmp_path, "good", 4) as part:
         await asyncio.to_thread(write_at, part, b"data", 0)
-        await verify_checksum(part, good, seen.append)
+        await read_fingerprint(part, good, LinuxDisk(), seen.append)
         await asyncio.to_thread(publish, part)
 
     async def wrong() -> None:
         async with opened(tmp_path, "bad", 4) as part:
             await asyncio.to_thread(write_at, part, b"dada", 0)
-            await verify_checksum(part, good, seen.append)
+            await read_fingerprint(part, good, LinuxDisk(), seen.append)
 
     with pytest.raises(ChecksumMismatchError):
         await wrong()

@@ -7,6 +7,7 @@ import os
 import shutil
 import stat
 from collections.abc import AsyncIterator, Awaitable, Callable
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from enum import Enum, auto
@@ -298,27 +299,53 @@ def parse_checksum(text: str) -> Checksum:
     return Checksum(algorithm, digest)
 
 
-async def verify_checksum(
-    part: PartFile, expected: Checksum, on_progress: Callable[[int], None]
-) -> None:
-    """In steps, so that Ctrl+C does not have to wait for a large file."""
-    digest = hashlib.new(expected.algorithm, usedforsecurity=False)
+async def read_fingerprint(
+    part: PartFile,
+    expected: Checksum | None,
+    disk: Disk,
+    on_progress: Callable[[int], None],
+) -> str:
+    """Read the whole file once, and give its SHA-256. Refuse a wrong checksum.
+
+    It has a thread of its own with a low priority. Other downloads then never wait
+    for it, neither for a free thread nor for the processor. It reads in steps, so that
+    Ctrl+C does not have to wait for a large file.
+    """
+    names = {"sha256"} | ({expected.algorithm} if expected else set())
+    digests = {name: hashlib.new(name, usedforsecurity=False) for name in names}
 
     def add(offset: int) -> int:
         data = os.pread(part.descriptor, _HASH_STEP, offset)
-        digest.update(data)
+        for digest in digests.values():
+            digest.update(data)
         return len(data)
 
     offset = 0
     try:
-        while count := await _in_thread(add, offset):
-            offset += count
-            on_progress(offset)
+        with ThreadPoolExecutor(1, "splice-read", disk.lower_priority) as thread:
+            while count := await _in_thread_of(thread, add, offset):
+                offset += count
+                on_progress(offset)
     except OSError as error:
         raise _explain(error) from error
-    if digest.hexdigest() != expected.digest:
+    if expected is not None:
+        _compare(expected, digests[expected.algorithm].hexdigest())
+    return digests["sha256"].hexdigest()
+
+
+async def _in_thread_of[T](
+    executor: ThreadPoolExecutor, work: Callable[[int], T], value: int
+) -> T:
+    async def submit() -> T:
+        return await asyncio.get_running_loop().run_in_executor(executor, work, value)
+
+    return await finish_first(asyncio.create_task(submit()))
+
+
+def _compare(expected: Checksum, found: str) -> None:
+    if found != expected.digest:
         raise ChecksumMismatchError(
             f"The {expected.algorithm} checksum is wrong, so this is not the file "
             f"you expected.\n  Expected: {expected.digest}\n"
-            f"  Found:    {digest.hexdigest()}"
+            f"  Found:    {found}"
         )

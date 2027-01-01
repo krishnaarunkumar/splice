@@ -98,7 +98,7 @@ Everything in `engine/` is new. Methods are written as `Class.method`.
 | `_in_thread` | New | Runs a function in a thread to its end | function, arguments → result | `open_part_file`, `verify_checksum` |
 | `open_part_file` | New | Opens the file and closes it at the end; deleted it after an error until milestone 4 | function, disk, function that records → `PartFile` | `_open_part`, `_reopen` |
 | `parse_checksum` | New | Reads `sha256:<hex>` | text → `Checksum` | `cli._checksum` |
-| `verify_checksum` | New | Reads the file in steps and compares | part, checksum | `_complete` |
+| `verify_checksum` | New, `read_fingerprint` since milestone 6 | Reads the file in steps and compares | part, checksum | `_complete` |
 
 ### `stats.py`, `member.py`
 | Name | New/changed | What it does | Input → output | Called by |
@@ -258,7 +258,8 @@ Everything in `engine/` is new. Methods are written as `Class.method`.
    thread), `release`. Since milestone 4, `finish` is called after the piece is recorded.
 6. After a failure `_note_failure` decides if it counts for the piece, `release` puts
    the piece back, and `_recover` renews the address or waits.
-7. After the last piece, `_complete` calls `verify_checksum` and `_publish`.
+7. After the last piece, `_complete` calls `read_fingerprint` (until milestone 6:
+   `verify_checksum`) and `_publish`.
 
 ## 5. Decisions
 - **No lock for pieces.** `claim` has no `await`, so the event loop cannot switch to

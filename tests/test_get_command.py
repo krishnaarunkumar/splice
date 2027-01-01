@@ -55,6 +55,7 @@ async def test_download_is_reported_without_secrets(
     assert "net1" in output.out
     assert f"Saved: {tmp_path / 'real.bin'}" in output.out
     assert "Complete, checksum not provided." in output.out
+    assert "checksum:" not in output.out
     assert "Verified" not in output.out
     assert "Duplicated or retried in total: " in output.out
     assert "%" in output.out.partition("Saved: ")[2]
@@ -107,11 +108,13 @@ async def test_result_of_the_checksum(
         assert "Try again" not in output.out
 
 
-async def test_checksum_progress(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+@pytest.mark.parametrize("given", [True, False])
+async def test_progress_of_reading_the_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, given: bool
 ) -> None:
     server = FileServer(random_file())
-    good = Checksum("sha256", hashlib.sha256(server.data).hexdigest())
+    digest = hashlib.sha256(server.data).hexdigest()
+    good = Checksum("sha256", digest) if given else None
     seen: list[str] = []
     threads: set[int] = set()
     real = os.pread
@@ -126,9 +129,14 @@ async def test_checksum_progress(
     async with downloading(server, tmp_path, checksum=good) as (download, _):
         result = await download.run()
         assert download.progress().verified_bytes is None
-    assert result.verified == "sha256"
+    assert result.verified == ("sha256" if given else None)
     assert threading.get_ident() not in threads
-    percents = [line.split()[3] for line in seen]
+    # Without a checksum nothing is compared, so the words must not say it.
+    action = (
+        "Verifying the checksum" if given else "Reading the file for its fingerprint"
+    )
+    assert {line.partition(":")[0] for line in seen} == {action}
+    percents = [line.partition(": ")[2].split()[0] for line in seen]
     assert percents == ["0%", "32%", "65%", "97%", "100%"]
 
 

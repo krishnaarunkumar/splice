@@ -70,8 +70,13 @@ def format_progress(progress: Progress) -> list[str]:
     if progress.verified_bytes is not None:
         # Everything is downloaded now, so this is about the disk and not the networks.
         percent = progress.verified_bytes * 100 // max(done, 1)
+        action = (
+            "Verifying the checksum"
+            if progress.has_checksum
+            else "Reading the file for its fingerprint"
+        )
         return [
-            f"Verifying the checksum: {percent}%  "
+            f"{action}: {percent}%  "
             f"{format_size(progress.verified_bytes)} of {format_size(done)}"
         ]
     speed = sum(item.speed for item in progress.networks)

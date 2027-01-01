@@ -8,7 +8,7 @@ from downloader.api.errors import error_fields
 from downloader.api.networks import NetworkView
 from downloader.engine.downloader import NetworkProgress
 from downloader.engine.manager import DownloadView
-from downloader.engine.pieces import ShownPiece
+from downloader.engine.pieces import PieceMap, ShownPiece
 from downloader.engine.states import RUNNING_STATES, DownloadState
 from downloader.probe.headers import redact_url, safe_filename
 from downloader.probe.models import LinkReport, NetworkCheck, Outcome
@@ -92,9 +92,13 @@ def download_fields(view: DownloadView) -> Json:
         # Without the query, which can hold a token.
         "url": redact_url(request.url),
         "created_at": record.created_at,
+        "completed_at": record.completed_at,
         "chosen_networks": request.networks,
         "connections": request.connections,
         "checksum": request.checksum.algorithm if request.checksum else None,
+        "checksum_result": record.checksum_result,
+        # Recorded a moment earlier, but until then the file has no final name.
+        "sha256": record.sha256 if record.state is DownloadState.COMPLETED else None,
         "done_bytes": progress.done_bytes,
         "total_bytes": progress.total_bytes,
         "speed": None if view.in_terminal else speed,
@@ -106,6 +110,17 @@ def download_fields(view: DownloadView) -> Json:
             if record.error is None
             else error_fields(record.error_code, record.error)
         ),
+    }
+
+
+def map_fields(found: PieceMap) -> Json:
+    """Everything about the pieces except their states, which are sent as runs."""
+    return {
+        "piece_count": len(found.pieces),
+        "piece_size": found.piece_size,
+        "fetching": [
+            (item.piece, item.network, item.received) for item in found.fetching
+        ],
     }
 
 

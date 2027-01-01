@@ -14,6 +14,7 @@ from downloader.engine.pieces import (
     SMALLEST_PIECE,
     Attempt,
     PieceBoard,
+    PieceProgress,
     ShownPiece,
     ShownState,
     choose_piece_size,
@@ -203,3 +204,28 @@ def test_piece_map_of_a_stopped_download() -> None:
         ShownPiece(ShownState.DONE, 4),
         ShownPiece(ShownState.WAITING),
     ]
+
+
+async def test_progress_inside_a_piece() -> None:
+    pieces = board(2)
+    slow, other = await take(pieces, 2), await take(pieces, 1)
+    assert pieces.fetching() == [PieceProgress(0, 2, 0), PieceProgress(1, 1, 0)]
+    slow.received = 4
+    pieces.release(other)
+    assert pieces.fetching() == [PieceProgress(0, 2, 4)]
+
+
+async def test_progress_of_two_networks_that_race() -> None:
+    pieces = board()
+    slow = await take(pieces, 2)
+    slow.received = 4
+    fast = await take(pieces, 1, speed=1000)
+    # More than was asked for is a broken reply, not more progress.
+    fast.received = 12
+    assert pieces.fetching() == [PieceProgress(0, 1, 10), PieceProgress(0, 2, 4)]
+    assert pieces.claim(fast)
+    # Complete, but not safe yet. That is a state of the piece, and not progress.
+    assert pieces.fetching() == []
+    pieces.release(slow)
+    pieces.release(fast)
+    assert pieces.show() == [ShownPiece(ShownState.WAITING)]

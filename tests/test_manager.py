@@ -17,7 +17,7 @@ from downloader.engine.local import LocalSystem
 from downloader.engine.local_linux import linux_system
 from downloader.engine.manager import DownloadManager, DownloadView, open_manager
 from downloader.engine.models import DownloadError, DownloadRequest, ErrorCode
-from downloader.engine.pieces import ShownState
+from downloader.engine.pieces import PieceMap, ShownState
 from downloader.engine.resume import ResumeOptions
 from downloader.engine.states import DownloadState
 from downloader.store.settings import Settings
@@ -215,7 +215,8 @@ async def test_pause_saves_and_resume_continues(desk: Desk) -> None:
     paused = await desk.manager.pause(number)
     assert paused.progress.done_bytes >= before.progress.done_bytes
     assert {item.name for item in paused.progress.networks} == {"net0", "net1"}
-    done = [p for p in await desk.manager.pieces(number) if p.state is ShownState.DONE]
+    found = (await desk.manager.piece_map(number)).pieces
+    done = [piece for piece in found if piece.state is ShownState.DONE]
     assert done
     assert all(piece.network for piece in done)
     desk.server.pause = {}
@@ -309,7 +310,7 @@ async def test_removing(desk: Desk) -> None:
 async def test_unknown_download(desk: Desk) -> None:
     manager = desk.manager
     for work in (
-        manager.view(9), manager.pieces(9), manager.pause(9), manager.resume(9),
+        manager.view(9), manager.piece_map(9), manager.pause(9), manager.resume(9),
         manager.cancel(9), manager.remove(9), manager.replace_link(9, "http://a/b"),
     ):  # fmt: skip
         await refused(work, ErrorCode.NOT_FOUND)
@@ -352,13 +353,13 @@ async def test_unknown_size_is_none_and_not_zero(desk: Desk) -> None:
     number = await desk.add("a")
     view = await desk.until(number, lambda view: view.progress.done_bytes > 0)
     assert view.progress.total_bytes is None
-    assert await desk.manager.pieces(number) == []
+    assert await desk.manager.piece_map(number) == PieceMap()
     assert (await desk.manager.pause(number)).progress.total_bytes is None
     more.set()
     await desk.manager.resume(number, ResumeOptions(restart=True))
     view = await desk.until_state(number, S.COMPLETED)
-    assert view.progress.total_bytes is None
-    assert view.progress.done_bytes == 2_000_000
+    # Now that the file is complete, its size is known.
+    assert view.progress.total_bytes == view.progress.done_bytes == 2_000_000
 
 
 # --- stopping ---------------------------------------------------------------------
@@ -379,7 +380,7 @@ async def test_stopping_saves_everything_and_keeps_the_queue(
         colours = await store.completed_pieces(numbers[0])
     # After a restart, the piece map still has its colours.
     async with desk_of(local, server, tmp_path) as desk:
-        shown = await desk.manager.pieces(numbers[0])
+        shown = (await desk.manager.piece_map(numbers[0])).pieces
         assert colours
         assert {
             index: piece.network

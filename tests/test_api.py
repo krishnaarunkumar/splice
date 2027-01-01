@@ -113,9 +113,10 @@ async def test_unknown_size_is_null(tmp_path: Path) -> None:
         found = await browser.until(number, lambda f: f["state"] != "queued")
         assert found["total_bytes"] is None
         found = await browser.until_state(number, "completed")
-        assert found["total_bytes"] is None
-        assert found["done_bytes"] == 1000
-        assert (found["piece_count"], found["pieces"]) == (0, [])
+        # Now it is known, and the complete file counts as one piece.
+        assert found["total_bytes"] == found["done_bytes"] == 1000
+        assert (found["piece_count"], found["piece_size"]) == (1, 1000)
+        assert [run[:3] for run in found["pieces"]] == [[0, 1, 3]]
 
 
 async def test_pause_resume_cancel_and_retry(

@@ -71,6 +71,26 @@ class ShownPiece:
     network: int | None = None
 
 
+@dataclass(frozen=True, slots=True)
+class PieceProgress:
+    """How much one network has received of a piece that is not complete yet."""
+
+    piece: int
+    network: int
+    received: int
+
+
+@dataclass(frozen=True, slots=True)
+class PieceMap:
+    """All pieces of a download at one moment."""
+
+    pieces: list[ShownPiece] = field(default_factory=list)
+    # The last piece can be smaller. None if the file is not downloaded in pieces.
+    piece_size: int | None = None
+    # Two entries for a piece that two networks race for.
+    fetching: list[PieceProgress] = field(default_factory=list)
+
+
 def show_saved(count: int, completed: Mapping[int, int]) -> list[ShownPiece]:
     """The pieces of a download that is not running, from what is recorded."""
     return [
@@ -160,6 +180,21 @@ class PieceBoard:
     def show(self) -> list[ShownPiece]:
         """Every piece in order, for the piece map."""
         return [_show(record) for record in self._records.values()]
+
+    def fetching(self) -> list[PieceProgress]:
+        """Only what really arrived. A piece leaves this list before it is written."""
+        running = [
+            PieceProgress(
+                item.piece.index,
+                item.network,
+                # A server that sends too much is noticed only after the last chunk.
+                min(item.received, item.piece.size),
+            )
+            for item in self._active
+            if not item.superseded
+            and self._records[item.piece].state is PieceState.FETCHING
+        ]
+        return sorted(running, key=lambda item: (item.piece, item.network))
 
     async def next_attempt(self, network: int, connection_speed: float) -> Attempt:
         """Wait for a piece that this network should fetch."""

@@ -61,9 +61,14 @@ def changing() -> Changing:
     )  # fmt: skip
 
 
+def _count_done(download: Download) -> int:
+    pieces = download.piece_map().pieces
+    return sum(piece.state is ShownState.DONE for piece in pieces)
+
+
 async def until_pieces(download: Download, count: int) -> None:
     async with asyncio.timeout(10):
-        while sum(p.state is ShownState.DONE for p in download.pieces()) < count:  # noqa: ASYNC110
+        while _count_done(download) < count:  # noqa: ASYNC110
             await asyncio.sleep(0.005)
 
 
@@ -109,7 +114,7 @@ async def test_other_wifi_is_one_network_leaving_and_another_joining(
     used = {usage.network: usage.bytes_used for usage in saved.usage}
     assert used == {ids["Home"]: home.bytes_used, ids["Cafe"]: other.bytes_used}
     # The map and the counts tell the same story.
-    by_network = [piece.network for piece in download.pieces()]
+    by_network = [piece.network for piece in download.piece_map().pieces]
     assert by_network.count(ids["Home"]) == home.pieces
     assert by_network.count(ids["Cafe"]) == other.pieces
 
@@ -184,7 +189,7 @@ async def test_phone_keeps_its_number_on_another_port(tmp_path: Path) -> None:
         assert list(await numbers(item)) == ["My phone"]
     (phone,) = download.progress().networks
     assert (phone.name, phone.pieces) == ("enp5s0u2", 8)
-    assert {piece.network for piece in download.pieces()} == {phone.id}
+    assert {piece.network for piece in download.piece_map().pieces} == {phone.id}
 
 
 async def test_two_connected_networks_that_look_the_same(tmp_path: Path) -> None:
@@ -214,5 +219,5 @@ async def test_colours_survive_a_pause(tmp_path: Path) -> None:
         assert 0 not in before.values()
         download = await item.again()
         await download.run()
-        after = download.pieces()
+        after = download.piece_map().pieces
     assert {index: after[index].network for index in before} == before

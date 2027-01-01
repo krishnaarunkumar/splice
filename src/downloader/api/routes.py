@@ -12,6 +12,7 @@ from downloader.api.networks import NetworkWatch
 from downloader.api.output import (
     download_fields,
     link_fields,
+    map_fields,
     network_fields,
     piece_runs,
     settings_fields,
@@ -125,12 +126,12 @@ class Routes:
     async def show(self, request: web.Request) -> web.Response:
         number = _id(request)
         view = await self._manager.view(number)
-        pieces = await self._manager.pieces(number)
+        found = await self._manager.piece_map(number)
         return web.json_response(
             {
                 **download_fields(view),
-                "piece_count": len(pieces),
-                "pieces": piece_runs(pieces),
+                **map_fields(found),
+                "pieces": piece_runs(found.pieces),
             }
         )
 

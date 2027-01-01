@@ -2,6 +2,7 @@
 
 from dataclasses import dataclass
 from datetime import date
+from enum import StrEnum
 from pathlib import Path
 
 from downloader.engine.models import DownloadRequest, ErrorCode, FileVersion
@@ -22,6 +23,12 @@ class PartRecord:
     piece_size: int | None
 
 
+class ChecksumResult(StrEnum):
+    MATCHES = "matches"
+    WRONG = "wrong"
+    NOT_GIVEN = "not_given"
+
+
 @dataclass(frozen=True, slots=True)
 class DownloadRecord:
     id: int
@@ -36,6 +43,11 @@ class DownloadRecord:
     final_path: Path | None = None
     # None for errors that were recorded before there were codes.
     error_code: ErrorCode | None = None
+    # Of the whole file. Recorded just before the file gets its final name.
+    sha256: str | None = None
+    # None until the file was read to its end.
+    checksum_result: ChecksumResult | None = None
+    completed_at: str | None = None
 
 
 # In place of a network's number, for pieces saved before networks were recorded.

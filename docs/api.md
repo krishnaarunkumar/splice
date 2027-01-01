@@ -105,7 +105,7 @@ The result codes are explained in the [README](../README.md#checking-a-link).
 | Request | Body | Reply |
 | --- | --- | --- |
 | `GET /api/downloads` | - | `{"downloads": [...]}`: all that are not in the history |
-| `GET /api/downloads/{id}` | - | One download, with `piece_count` and `pieces` |
+| `GET /api/downloads/{id}` | - | One download, with everything about its [pieces](#pieces) |
 | `POST /api/downloads` | `{"url", "folder"?, "networks"?, "connections"?, "checksum"?}` | 201 at once. The link is checked later |
 | `POST /api/downloads/{id}/pause` | - | 200 when the progress is saved |
 | `POST /api/downloads/{id}/resume` | `{"networks"?, "same_file"?, "restart"?, "delete_replaced"?}` | 200 |
@@ -127,7 +127,8 @@ The result codes are explained in the [README](../README.md#checking-a-link).
 {"id": 3, "state": "downloading", "in_terminal": false, "name": "a.iso",
  "folder": "/home/me/Downloads", "path": "/home/me/Downloads/a.iso.part",
  "url": "https://host/a.iso?...", "created_at": "2026-12-31T18:59:45+00:00",
- "chosen_networks": null, "connections": 2, "checksum": null,
+ "completed_at": null, "chosen_networks": null, "connections": 2, "checksum": null,
+ "checksum_result": null, "sha256": null,
  "done_bytes": 900, "total_bytes": null, "speed": 1200, "verified_bytes": null,
  "networks": [{"id": 1, "label": "Home", "name": "wlan0", "type": "Wi-Fi",
                "status": "downloading", "note": null, "speed": 1200, "average_speed": 1100,
@@ -138,7 +139,15 @@ The result codes are explained in the [README](../README.md#checking-a-link).
 - `state` is `queued`, `checking`, `downloading`, `paused`, `waiting_for_network`, `verifying`,
   `completed`, `failed` or `cancelled`.
 - `total_bytes` is `null` if the size is unknown, never 0. Speeds are bytes per second.
-- `verified_bytes` is how much the checksum has read, or `null` if it is not running.
+- At the end every file is read once more, in the state `verifying`. `verified_bytes` is how much
+  of `done_bytes` was read, or `null` if this is not running. If `checksum` is `null`, nothing is
+  compared: the file is read only for its fingerprint, so do not call it "verifying".
+- `sha256` is the fingerprint of the finished file, also if another checksum or none was given. It is
+  `null` until the state is `completed`, and always after a wrong checksum.
+- `checksum_result` is `matches`, `wrong` or `not_given`, and `null` while the file was not read to
+  its end. A new try sets it back to `null`.
+- `completed_at` is `null` if the download is not `completed`. Downloads that were completed before
+  these fields existed have `null` in all three.
 - The query of a link can hold a token, so it is always shown as `?...`.
 - `in_terminal` is `true` if `splice get` runs it. Only that terminal can pause it, and `speed` is `null`.
 - `error` has `code`, `message` and `action`, like every error. `status` of a network is `null`
@@ -155,7 +164,27 @@ and 813 are done, and network 5 fetched them.
 | 2 | Being saved |
 | 3 | Done and safe on the disk. Network 0 means that nobody recorded which one it was |
 
-`piece_count` is 0 if the file is not downloaded in pieces, or not yet.
+`piece_count` is 0 if the file is not downloaded in pieces, or not yet. A file that came in one go
+counts as one piece once all of it is there. `piece_size` is the size of every piece in bytes. Only
+the last one can be smaller. It is `null` while `piece_count` is 0.
+
+`fetching` shows how far the pieces in state 1 are, as `[piece, network, bytes received]`:
+
+```json
+{"piece_size": 4194304, "fetching": [[814, 5, 1310720], [815, 1, 65536], [815, 5, 2097152]]}
+```
+
+- These are bytes that really arrived. They are not on the disk yet, so `done_bytes` leaves them out.
+- At the end two networks can race for the same piece, here 815. Then both are in the list, and
+  `pieces` names the one that began first. Only one of them will deliver it: use the larger number, and
+  never add them up.
+- An attempt that fails begins again at 0, so the number of a piece can also go down.
+- Terminals do not share this, so `fetching` is empty if `in_terminal` is `true`.
+
+**How full a pane is.** A pane can stand for one piece or for several. Add up, for its pieces: the whole
+size in state 2 or 3, the larger number from `fetching` in state 1, and 0 in state 0. Divide this by the
+size of all its pieces. **Show it as full only if all its pieces are in state 3.** Until then show at most
+95%, because a power cut would still lose what is not in state 3.
 
 ## History and settings
 | Request | Body | Reply |
@@ -193,6 +222,7 @@ What a page does with them:
    that did not change is left out. `networks`, also inside a download, is always the whole list.
 3. An unknown `id` is a new download, with all its fields.
 4. `pieces` holds only the changed runs. If `piece_count` is there too, forget the old map first.
+   `fetching` is always the whole list, like `networks`. It is left out if nothing arrived.
 5. **`gone` comes last.** These left the list, because they were completed, cancelled or removed.
    If one is also in `downloads`, that is its last state, such as `completed`.
 

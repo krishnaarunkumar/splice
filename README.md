@@ -102,9 +102,11 @@ file, the pieces, the average speed while it took part, and how many bytes were
 duplicated or retried. After an error or Ctrl+C the unfinished `.part` file is kept
 and its path is printed. The exit code is 0 if the complete file was saved.
 
-With `--checksum`, Splice reads the finished file, shows the progress and ends with
-"Verified". If the checksum is wrong, the file keeps its `.part` name. Without one, it
-ends with "Complete, checksum not provided".
+At the end Splice reads the finished file once more and shows the progress. With
+`--checksum` it compares the result and ends with "Verified". If the checksum is wrong, the
+file keeps its `.part` name. Without one, Splice only records the SHA-256 of the file for
+the dashboard, and ends with "Complete, checksum not provided". This runs with the lowest
+priority beside other downloads.
 
 Splice records its downloads, finished pieces and data usage in
 `~/.local/state/splice/splice.db`. Only you can read this file, because links can hold

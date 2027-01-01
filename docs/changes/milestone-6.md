@@ -1,0 +1,125 @@
+# Milestone 6: the dashboard
+
+Part 1 is built: what the API was missing for the design. The dashboard itself comes next.
+
+## 1. Summary
+Every finished file is now read once more before it gets its final name, also without a checksum.
+This gives its SHA-256, from which the dashboard will draw the picture of the file. The result of the
+checksum, the SHA-256 and the time of completion are kept in the database and sent by the API. Live
+updates now also say how many bytes of each running piece have arrived, for every network that
+fetches it.
+
+## 2. Files
+All are in `src/downloader/` and were changed.
+
+| File | Why |
+| --- | --- |
+| `engine/storage.py` | Reads the file once for the SHA-256 and the checksum of the user |
+| `engine/local.py`, `engine/local_linux.py` | A thread can lower its own priority |
+| `engine/pieces.py` | Progress inside a piece, and the whole piece map as one value |
+| `engine/resume.py` | Gives the piece map of a stopped download in the same form |
+| `engine/downloader.py` | Always reads the file at the end; gives the piece map |
+| `engine/whole.py` | Remembers which network delivered a file in one go |
+| `engine/manager.py` | Passes the piece map on |
+| `engine/command.py` | Says "Reading the file for its fingerprint" if nothing is compared |
+| `engine/states.py` | Only a comment: when `completed` can follow `downloading` |
+| `store/migrations.py` | Migration 4: `sha256`, `checksum_result` and `completed_at` |
+| `store/models.py`, `store/downloads.py` | Keep and load these three |
+| `api/output.py`, `api/routes.py`, `api/updates.py` | Send the new fields |
+
+Tests: `test_fingerprint.py` and `test_piece_progress.py` are new. `Dashboard`, the page of the tests,
+moved from `test_live.py` to `api_fakes.py`. Documents: `api.md`, `design.md`, `README.md` and the older
+milestone files that named changed functions.
+
+## 3. Functions
+
+### `engine/storage.py`
+| Name | New or changed | What it does | Input → output | Called by |
+| --- | --- | --- | --- | --- |
+| `read_fingerprint` | New, replaces `verify_checksum` | Reads the file once, in steps, and refuses a wrong checksum | part, checksum or `None`, disk, function for progress → SHA-256 | `Download._complete` |
+| `_in_thread_of` | New | Runs one step in a given thread, to its end | executor, function, number → result | `read_fingerprint` |
+| `_compare` | New | Raises `ChecksumMismatchError` with both values | checksum, found digits | `read_fingerprint` |
+
+### `engine/local.py` and `engine/local_linux.py`
+| Name | New or changed | What it does | Input → output | Called by |
+| --- | --- | --- | --- | --- |
+| `Disk.lower_priority` (protocol), `LinuxDisk.lower_priority` | New | Gives the calling thread the lowest priority | none | the thread of `read_fingerprint`, when it starts |
+
+### `engine/pieces.py` and `engine/resume.py`
+| Name | New or changed | What it does | Input → output | Called by |
+| --- | --- | --- | --- | --- |
+| `PieceProgress` (dataclass) | New | Piece, network and received bytes | - | `PieceBoard.fetching` |
+| `PieceMap` (dataclass) | New | All pieces, their size and the progress, at one moment | - | `Download.piece_map`, `show_part` |
+| `PieceBoard.fetching` | New | The running attempts that are still wanted | none → list of `PieceProgress` | `Download.piece_map` |
+| `show_part`, `Existing.show` | Changed | Give a `PieceMap` instead of a list | `PartRecord`, networks by piece → `PieceMap` | `DownloadManager.piece_map`, `Existing.show`; `Download.piece_map` |
+
+### `engine/downloader.py`, `engine/whole.py`, `engine/manager.py` and `engine/command.py`
+| Name | New or changed | What it does | Input → output | Called by |
+| --- | --- | --- | --- | --- |
+| `Progress` (dataclass) | Changed | New field `has_checksum` | - | `Download.progress`, `format_progress` |
+| `Download.piece_map` | Changed, was `pieces` | Also the piece size and the progress | none → `PieceMap` | `DownloadManager.piece_map` |
+| `Download._in_one_go` | Changed | Records the complete file as one piece | report, link, members → path | `_run` |
+| `Download._complete` | Changed | Always reads the file, then publishes it | part → path | `_in_pieces`, `_in_one_go`, `_finish_without_network` |
+| `Download._publish` | Changed | Records the SHA-256 with the final name | part, SHA-256 → path | `_complete` |
+| `WholeDownload.run` | Changed | Remembers the network that delivered the file, in `network` | none | `_in_one_go` |
+| `DownloadManager.piece_map` | Changed, was `pieces` | Gives a `PieceMap` | ID → `PieceMap` | `Routes.show`, `LiveUpdates._show` |
+| `format_progress` | Changed | Other words if there is no checksum | `Progress` → lines | `ProgressPrinter.show` |
+
+### `store/`
+| Name | New or changed | What it does | Input → output | Called by |
+| --- | --- | --- | --- | --- |
+| `ChecksumResult` (enum) | New | `matches`, `wrong`, `not_given` | - | `DownloadRecord`, `DownloadStore` |
+| `DownloadRecord` (dataclass) | Changed | New fields `sha256`, `checksum_result`, `completed_at` | - | `_record` |
+| `_now` | New | The time in UTC as text | none → text | `add`, `complete` |
+| `DownloadStore.change_state` | Changed | Records `wrong` with that error, and clears the result with every other change | ID, state, error, code | as before |
+| `DownloadStore.record_as_one_piece` | New | Gives a file that came in one go its size and one piece | ID, size, network | `Download._in_one_go` |
+| `DownloadStore.set_final_path` | Changed | Also records the SHA-256 | ID, path, SHA-256 | `Download._publish` |
+| `DownloadStore.complete` | Changed | Also records the result and the time | ID | `_publish`, `_finish_without_network` |
+| `DownloadStore.set_part`, `DownloadStore.cancel` | Changed | Also forget the SHA-256 and the result | as before | as before |
+
+### `api/`
+| Name | New or changed | What it does | Input → output | Called by |
+| --- | --- | --- | --- | --- |
+| `download_fields` | Changed | Three new fields. `sha256` only if completed | `DownloadView` → JSON | as before |
+| `map_fields` | New | `piece_count`, `piece_size` and `fetching` | `PieceMap` → JSON | `Routes.show`, `LiveUpdates._show` |
+| `Routes.show`, `LiveUpdates._show` | Changed | Use `map_fields` | as before | as before |
+
+**Tests**
+- `test_fingerprint.py`: every algorithm and none, a wrong checksum, what a page sees meanwhile,
+  another download beside it, pausing and continuing with and without range requests.
+- `test_piece_progress.py`: a slow network fills its pane in small steps, a received piece that is not
+  saved is not full, two networks that race, a pause.
+- New cases in `test_pieces.py`, `test_store.py`, `test_resume.py` and `test_get_command.py`.
+
+## 4. Flow
+**The end of a download**
+1. `_complete` changes the state to `verifying` and calls `read_fingerprint`.
+2. This starts a thread, which calls `lower_priority` first. It reads 8 MB at a time. After each step
+   `_show_verified` remembers the number of bytes, which the live updates send.
+3. If there is a checksum, `_compare` checks it. If it is wrong, `_stopped` records `failed`, and
+   `change_state` records `wrong` with it.
+4. Otherwise `_publish` records the final name and the SHA-256 together, renames the file and calls
+   `complete`, which records the result and the time.
+
+**Progress inside a piece**
+1. `fetch_piece` counts each chunk in `Attempt.received`, as before.
+2. Four times a second `LiveUpdates._show` calls `DownloadManager.piece_map`. For a running download,
+   `PieceBoard.show` and `PieceBoard.fetching` are called without an `await` between them, so they fit
+   together.
+3. `_download_changes` sends `fetching` if it is not the same as before.
+
+## 5. Decisions
+- **One read for both checksums.** A second read for another algorithm would take twice as long.
+- **A thread of its own with the lowest priority.** The shared threads write the pieces of other
+  downloads, so a long read must not take one of them. Measured with three files being read at once,
+  on two processor cores and with the files in memory: a download with 42 MB/s stayed at 41 MB/s. Only
+  a download without any network limit became slower, from about 620 to 360 MB/s. A slow hard disk was
+  not measured. There the read and other downloads share the disk.
+- **The SHA-256 is recorded before the rename,** together with the final name. After a kill between the
+  two, the file does not have to be read again.
+- **A file in one go counts as one piece when it is complete.** Otherwise a pause during the new read
+  would throw away a complete file, because such a download cannot be continued.
+- **Only real bytes.** `fetching` has no estimates. A piece leaves it when all of it has arrived. Then
+  it is in state 2 until it is safe on the disk, and only then in state 3.
+- **The result is cleared by every new try,** so that an old `wrong` can never stand beside a new file.
+- **Old downloads keep `null`.** Nobody knows their SHA-256 without reading files that may be changed.

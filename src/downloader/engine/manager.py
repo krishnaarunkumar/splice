@@ -21,7 +21,7 @@ from downloader.engine.models import (
     ErrorCode,
     Limits,
 )
-from downloader.engine.pieces import ShownPiece
+from downloader.engine.pieces import PieceMap
 from downloader.engine.resume import ResumeOptions, show_part
 from downloader.engine.states import FINISHED_STATES, RUNNING_STATES, DownloadState
 from downloader.netif.source import Platform
@@ -140,14 +140,14 @@ class DownloadManager:
         # Ours may also have ended since the record was read.
         return await self._store.get(record.id)
 
-    async def pieces(self, download_id: int) -> list[ShownPiece]:
-        """In order. Empty if the file is not downloaded in pieces, or not yet."""
+    async def piece_map(self, download_id: int) -> PieceMap:
+        """Empty if the file is not downloaded in pieces, or not yet."""
         download = self._download(download_id)
-        if download is not None and (pieces := download.pieces()):
-            return pieces
+        if download is not None and (found := download.piece_map()).pieces:
+            return found
         record = await self._store.get(download_id)
         if record.part is None:
-            return []
+            return PieceMap()
         return show_part(record.part, await self._store.completed_pieces(download_id))
 
     def take_ended(self) -> set[int]:

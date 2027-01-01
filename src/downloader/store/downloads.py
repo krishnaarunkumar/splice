@@ -15,6 +15,7 @@ from downloader.store.logins import LoginStore
 from downloader.store.migrations import StoreError, transaction
 from downloader.store.models import (
     UNKNOWN_NETWORK,
+    ChecksumResult,
     DownloadRecord,
     PartRecord,
     Usage,
@@ -78,7 +79,14 @@ def _record(row: sqlite3.Row) -> DownloadRecord:
         _part(row),
         None if row["final_path"] is None else _path(row["final_path"]),
         None if row["error_code"] is None else ErrorCode(row["error_code"]),
+        row["sha256"],
+        None if (result := row["checksum_result"]) is None else ChecksumResult(result),
+        row["completed_at"],
     )
+
+
+def _now() -> str:
+    return datetime.now(UTC).isoformat(timespec="seconds")
 
 
 def _without_query(url: str) -> str:
@@ -128,7 +136,7 @@ class DownloadStore:
 
         def work(connection: sqlite3.Connection) -> DownloadRecord:
             values = (
-                datetime.now(UTC).isoformat(timespec="seconds"),
+                _now(),
                 DownloadState.QUEUED.value,
                 request.url,
                 # Resume may be started from another folder.
@@ -191,14 +199,23 @@ class DownloadStore:
         code: ErrorCode | None = None,
     ) -> None:
         """Refuse a change that makes no sense, whatever the caller believed."""
+        # Every other change, such as a retry, clears it: the old result is over.
+        is_wrong = code is ErrorCode.WRONG_CHECKSUM
+        result = ChecksumResult.WRONG.value if is_wrong else None
 
         def work(connection: sqlite3.Connection) -> None:
             with transaction(connection):
                 check_change(_find(connection, download_id).state, new)
                 connection.execute(
-                    "UPDATE downloads SET state = ?, error = ?, error_code = ?"
-                    " WHERE id = ?",
-                    (new.value, error, code.value if code else None, download_id),
+                    "UPDATE downloads SET state = ?, error = ?, error_code = ?,"
+                    " checksum_result = ? WHERE id = ?",
+                    (
+                        new.value,
+                        error,
+                        code.value if code else None,
+                        result,
+                        download_id,
+                    ),
                 )
 
         await self._database.run(work)
@@ -223,7 +240,8 @@ class DownloadStore:
                 connection.execute(
                     "UPDATE downloads SET size = ?, etag = ?, last_modified = ?,"
                     " piece_size = ?, wanted_name = ?, part_path = ?, part_inode = ?,"
-                    " final_path = NULL WHERE id = ?",
+                    " final_path = NULL, sha256 = NULL, checksum_result = NULL"
+                    " WHERE id = ?",
                     values,
                 )
                 _forget_pieces(connection, download_id)
@@ -285,7 +303,8 @@ class DownloadStore:
                     " size = NULL,"
                     " etag = NULL, last_modified = NULL, piece_size = NULL,"
                     " wanted_name = NULL, part_path = NULL, part_inode = NULL,"
-                    " final_path = NULL WHERE id = ?",
+                    " final_path = NULL, sha256 = NULL, checksum_result = NULL"
+                    " WHERE id = ?",
                     (DownloadState.CANCELLED.value, download_id),
                 )
                 _forget_pieces(connection, download_id)
@@ -329,29 +348,59 @@ class DownloadStore:
 
         return await self._database.run(work)
 
-    async def set_final_path(self, download_id: int, path: Path | None) -> None:
+    async def record_as_one_piece(
+        self, download_id: int, size: int, network: int
+    ) -> None:
+        """A file that came in one go is complete, so it counts as one saved piece."""
+
         def work(connection: sqlite3.Connection) -> None:
             with transaction(connection):
                 connection.execute(
-                    "UPDATE downloads SET final_path = ? WHERE id = ?",
-                    (None if path is None else os.fsencode(path), download_id),
+                    "UPDATE downloads SET size = ?, piece_size = ? WHERE id = ?",
+                    (size, size, download_id),
+                )
+                connection.execute(
+                    "INSERT INTO pieces (download_id, piece_index, network_id)"
+                    " VALUES (?, 0, ?)",
+                    (download_id, network),
+                )
+
+        await self._database.run(work)
+
+    async def set_final_path(
+        self, download_id: int, path: Path | None, sha256: str | None = None
+    ) -> None:
+        """Both together: after a kill, the file is complete and not read again."""
+
+        def work(connection: sqlite3.Connection) -> None:
+            with transaction(connection):
+                connection.execute(
+                    "UPDATE downloads SET final_path = ?, sha256 = ? WHERE id = ?",
+                    (None if path is None else os.fsencode(path), sha256, download_id),
                 )
 
         await self._database.run(work)
 
     async def complete(self, download_id: int) -> None:
-        """The last change of state. It also forgets the secret part of the link."""
+        """The last change of state. It also forgets the secret part of the link.
+
+        With a checksum, a file gets its final name only if it was right.
+        """
 
         def work(connection: sqlite3.Connection) -> None:
             with transaction(connection):
                 record = _find(connection, download_id)
                 check_change(record.state, DownloadState.COMPLETED)
+                given = record.request.checksum is not None
+                result = ChecksumResult.MATCHES if given else ChecksumResult.NOT_GIVEN
                 connection.execute(
                     "UPDATE downloads SET state = ?, error = NULL, error_code = NULL,"
-                    " url = ? WHERE id = ?",
+                    " url = ?, checksum_result = ?, completed_at = ? WHERE id = ?",
                     (
                         DownloadState.COMPLETED.value,
                         _without_query(record.request.url),
+                        result.value,
+                        _now(),
                         download_id,
                     ),
                 )

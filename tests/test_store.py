@@ -342,6 +342,20 @@ def test_usage_and_pieces_from_before_networks_had_numbers() -> None:
         assert rows("SELECT * FROM usage") == rows("SELECT * FROM pieces") == []
 
 
+def test_downloads_from_before_there_were_fingerprints() -> None:
+    with closing(sqlite3.connect(":memory:", autocommit=True)) as connection:
+        migrate(connection, MIGRATIONS[:3])
+        connection.execute(
+            "INSERT INTO downloads (created_at, state, url, folder, connections)"
+            " VALUES ('now', 'completed', 'https://a/b', x'2f', 2)"
+        )
+        migrate(connection)
+        found = connection.execute(
+            "SELECT state, sha256, checksum_result, completed_at FROM downloads"
+        ).fetchall()
+        assert found == [("completed", None, None, None)]
+
+
 async def test_old_pieces_have_an_unknown_network(
     store: DownloadStore, database: Database, tmp_path: Path
 ) -> None:

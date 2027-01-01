@@ -65,6 +65,8 @@ class WholeDownload:
         self._limits = limits
         self._on_downgrade = on_downgrade
         self.done_bytes = 0
+        # The network that delivered the file, once it is complete.
+        self.network: int | None = None
 
     async def run(self) -> None:
         """Networks are tried in order. Linux lists the preferred one first."""
@@ -78,6 +80,7 @@ class WholeDownload:
                 await self._use_network(check, member)
                 # The whole file counts as one piece.
                 self._checkpoint.add(member, self.done_bytes)
+                self.network = member.id
                 return
             except NetworkRefusedError as error:
                 reason = str(error)

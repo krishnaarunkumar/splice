@@ -19,7 +19,7 @@ from downloader.engine.models import (
 from downloader.engine.network import PieceJob
 from downloader.engine.pieces import (
     PieceBoard,
-    ShownPiece,
+    PieceMap,
     choose_piece_size,
     split_file,
 )
@@ -38,12 +38,12 @@ from downloader.engine.storage import (
     delete_part,
     move_to_reserved,
     open_part_file,
+    read_fingerprint,
     remove_placeholder,
     reserve_name,
     set_size,
     sync_folder,
     sync_part,
-    verify_checksum,
 )
 from downloader.engine.supervisor import Supervisor
 from downloader.engine.tasks import finish_first
@@ -117,8 +117,10 @@ class Progress:
     # None if the server did not say.
     total_bytes: int | None
     networks: tuple[NetworkProgress, ...]
-    # How much the checksum has read. None if it is not running.
+    # How much of the finished file was read again. None if that is not running.
     verified_bytes: int | None = None
+    # Is there a checksum to compare? Otherwise it is read only for its fingerprint.
+    has_checksum: bool = False
 
 
 def progress_of(member: Member) -> NetworkProgress:
@@ -232,6 +234,7 @@ class Download:
         self._tell = tell
         self._members = Members(store.networks.remember)
         self._board: PieceBoard | None = None
+        self._piece_size: int | None = None
         self._total: int | None = None
         self._count_done: Callable[[], int] = lambda: 0
         # The part file, for as long as it is one.
@@ -243,13 +246,14 @@ class Download:
             self._total,
             tuple(progress_of(member) for member in self._members.all),
             self._verified_bytes,
+            self._request.checksum is not None,
         )
 
-    def pieces(self) -> list[ShownPiece]:
+    def piece_map(self) -> PieceMap:
         """Empty if the file is not downloaded in pieces, or not yet."""
-        if self._board is not None:
-            return self._board.show()
-        return self._existing.show() if self._existing else []
+        if (board := self._board) is not None:
+            return PieceMap(board.show(), self._piece_size, board.fetching())
+        return self._existing.show() if self._existing else PieceMap()
 
     async def run(self) -> DownloadResult:
         """Whatever happens, the record says at the end how it went."""
@@ -488,6 +492,7 @@ class Download:
         piece_size = existing.part.piece_size if existing else None
         # The recorded piece numbers only fit the old piece size.
         piece_size = piece_size or choose_piece_size(size, connections * len(checks))
+        self._piece_size = piece_size
         board = self._board = PieceBoard(
             split_file(size, piece_size),
             self._limits,
@@ -634,23 +639,31 @@ class Download:
             self._count_done = lambda: whole.done_bytes
             async with checkpoint.running():
                 await whole.run()
+            self._total = whole.done_bytes
+            if whole.network is not None and whole.done_bytes:
+                # Every byte is there. Reading it can now be paused and continued.
+                await self._store.record_as_one_piece(
+                    self._id, whole.done_bytes, whole.network
+                )
             return await self._complete(part)
 
     async def _complete(self, part: PartFile) -> Path:
-        if self._request.checksum is not None:
-            await self._store.change_state(self._id, DownloadState.VERIFYING)
-            self._show_verified(0)
-            try:
-                await verify_checksum(part, self._request.checksum, self._show_verified)
-            finally:
-                self._verified_bytes = None
+        """Also without a checksum the file is read, because its SHA-256 is shown."""
+        await self._store.change_state(self._id, DownloadState.VERIFYING)
+        self._show_verified(0)
+        try:
+            sha256 = await read_fingerprint(
+                part, self._request.checksum, self._disk, self._show_verified
+            )
+        finally:
+            self._verified_bytes = None
         # If we are cancelled during this last step, the complete file stays.
-        return await finish_first(asyncio.create_task(self._publish(part)))
+        return await finish_first(asyncio.create_task(self._publish(part, sha256)))
 
     def _show_verified(self, count: int) -> None:
         self._verified_bytes = count
 
-    async def _publish(self, part: PartFile) -> Path:
+    async def _publish(self, part: PartFile, sha256: str) -> Path:
         """Each step is safe on disk before the next one relies on it."""
         await asyncio.to_thread(sync_part, part, self._disk)
         if self._existing and self._record.final_path is not None:
@@ -658,7 +671,7 @@ class Download:
         target = await asyncio.to_thread(reserve_name, part)
         try:
             # Recorded first: after a power cut, this says where the file went.
-            await self._store.set_final_path(self._id, target)
+            await self._store.set_final_path(self._id, target, sha256)
             await asyncio.to_thread(move_to_reserved, part, target)
         except DownloadError:
             # Only our own empty file. The download is still in the part file.

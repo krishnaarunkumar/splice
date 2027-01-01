@@ -10,6 +10,8 @@ the window and shows a picture that only this file has.
 **Where the drama is.** Only the Downloads screen has the church, the glass and the light. All
 other screens use the same colours, fonts and lines on a plain dark page.
 
+There is no light theme. The night belongs to the idea.
+
 ## Colours
 Base colours, as CSS variables:
 
@@ -78,7 +80,10 @@ Both are bundled as woff2 files with their licences in `design/fonts/`, so they 
 ### Panes
 - Pieces lie in rings, in file order, from the middle outwards and clockwise. Any number of pieces fits.
 - Waiting: dark glass with stars. Fetching: a pool of hot glass with the number of its network.
-- The pool always has the same size, because the API does not say how far a piece is.
+- The glass in the pool rises with the bytes that really arrived (`fetching` in [api.md](api.md)). If two
+  networks race for a piece, both streams reach it, and the level follows the one that is ahead.
+- A pane is never shown as full before its piece is safe on the disk. Until then the level stops at 95%.
+- With very many pieces, one pane stands for several. Its level is their finished and partial bytes together.
 - A piece that came back: a dashed edge in the colour of the network that left it.
 - Checked: a thin golden edge.
 
@@ -211,23 +216,26 @@ downloads at the same time. Below them are the quality level (Auto, High, Medium
 which are saved in the browser. Each change says "Saved" beside the field.
 
 ## What the API must add
-Checked against [api.md](api.md) and the code.
+Parts 1 to 6 are built. They are described in [api.md](api.md).
 
 **Needed for this design**
 1. **`sha256` of the finished file**, `null` until the download is `completed` and always `null` after a
    wrong checksum. The server must also calculate it if the user gave SHA-512, SHA-1, MD5 or nothing.
-   Without a checksum the file is not read again today, so this costs one more read of the file.
+   Without a checksum, this costs one more read of the file.
 2. **`verified_bytes` also for that reading**, when no checksum was given. The state can stay `verifying`.
    The words on the page must then say "Reading the file for its fingerprint", not "Comparing".
-3. **`checksum_result`**: `matches`, `wrong` or `not_given`. Today the page must put it together from
-   `state`, `checksum` and the error code. A clear field is safer, because "verified" depends on it.
+3. **`checksum_result`**: `matches`, `wrong` or `not_given`. A clear field is safer than putting it together
+   from `state`, `checksum` and the error code, because "verified" depends on it.
 4. **Keep `sha256` and `checksum_result` in the database**, so the history can show the same picture
-   and result. This needs a new migration. Older downloads have `null`, and get no picture.
+   and result. Older downloads have `null`, and get no picture.
 
 **Useful, but the design works without them**
 
-5. `completed_at`, for the date in the history and the time that a download took. Only `created_at` exists.
-6. Progress inside a piece, at most four times a second. The pool could then show a real level.
+5. `completed_at`, for the date in the history and the time that a download took.
+6. Progress inside a piece, at most four times a second, so that the pool shows a real level.
+
+**Left out for now**
+
 7. The reason why a piece came back: unplugged, too slow, or an error. Today the page only knows that it did.
 8. Progress of a link check for each network. `POST /api/link-check` answers only when all are ready.
 
