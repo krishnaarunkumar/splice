@@ -374,7 +374,7 @@ def add_completed(local: LocalSystem, folder: Path) -> tuple[int, Path]:
     async def finish() -> None:
         async with open_database(local.state_folder / DATABASE_NAME) as database:
             store = DownloadStore(database)
-            await store.set_final_path(number, final)
+            await store.set_final_path(number, final, None)
             await store.complete(number)
 
     asyncio.run(finish())

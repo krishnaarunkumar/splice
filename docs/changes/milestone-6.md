@@ -11,15 +11,19 @@ updates now also say how many bytes of each running piece have arrived, for ever
 fetches it. `make build` puts the built page into the Python package, and the server shows it to
 logged-in browsers.
 
+Between parts 2 and 3, an older bug was fixed: a kill in the last moment could leave an empty file with
+the right name, and the download became `test (1).bin`. Splice no longer creates an empty file.
+
 ## 2. Files
 All are in `src/downloader/`. `api/static.py` is new, and the others were changed.
 
 | File | Why |
 | --- | --- |
-| `engine/storage.py` | Reads the file once for the SHA-256 and the checksum of the user |
-| `engine/local.py`, `engine/local_linux.py` | A thread can lower its own priority |
+| `engine/storage.py` | Reads the file once for the SHA-256 and the checksum of the user; gives it its final name without an empty file |
+| `engine/local.py`, `engine/local_linux.py` | A thread can lower its own priority; a rename that never replaces a file |
 | `engine/pieces.py` | Progress inside a piece, and the whole piece map as one value |
-| `engine/resume.py` | Gives the piece map of a stopped download in the same form |
+| `engine/resume.py` | Gives the piece map of a stopped download in the same form; knows a file that has both names |
+| `engine/actions.py` | Cancel deletes no empty file any more |
 | `engine/downloader.py` | Always reads the file at the end; gives the piece map |
 | `engine/whole.py` | Remembers which network delivered a file in one go |
 | `engine/manager.py` | Passes the piece map on |
@@ -35,7 +39,8 @@ All are in `src/downloader/`. `api/static.py` is new, and the others were change
 `Makefile` copies `web/dist` to `static/`, and builds a wheel and the binary with it. `.gitignore` leaves
 this copy out.
 
-Tests: `test_fingerprint.py`, `test_piece_progress.py` and `test_static.py` are new. `Dashboard`, the page of the tests,
+Tests: `test_fingerprint.py`, `test_piece_progress.py`, `test_static.py` and `test_kill_steps.py` (with its
+program `kill_steps.py`) are new. `Dashboard`, the page of the tests,
 moved from `test_live.py` to `api_fakes.py`. Documents: `api.md`, `design.md`, `README.md` and the older
 milestone files that named changed functions.
 
@@ -46,12 +51,21 @@ milestone files that named changed functions.
 | --- | --- | --- | --- | --- |
 | `read_fingerprint` | New, replaces `verify_checksum` | Reads the file once, in steps, and refuses a wrong checksum | part, checksum or `None`, disk, function for progress → SHA-256 | `Download._complete` |
 | `_in_thread_of` | New | Runs one step in a given thread, to its end | executor, function, number → result | `read_fingerprint` |
+| `find_free_name` | New, replaces `reserve_name` | The next name that is free. Creates nothing | part, first number → path, number | `Download._publish` |
+| `move_to_free_name` | New, replaces `move_to_reserved` | Renames the part file, and explains errors | part, path, disk → done, or name taken | `Download._publish` |
+| `remove_second_name` | New | Removes the `.part` name if it is the same file as the finished one | two paths | `Download._finish_without_network` |
 | `_compare` | New | Raises `ChecksumMismatchError` with both values | checksum, found digits | `read_fingerprint` |
 
 ### `engine/local.py` and `engine/local_linux.py`
 | Name | New or changed | What it does | Input → output | Called by |
 | --- | --- | --- | --- | --- |
 | `Disk.lower_priority` (protocol), `LinuxDisk.lower_priority` | New | Gives the calling thread the lowest priority | none | the thread of `read_fingerprint`, when it starts |
+
+| `Disk.move_to_free_name` (protocol), `LinuxDisk.move_to_free_name` | New | Renames, but never replaces a file | two paths → done, or name taken | `storage.move_to_free_name` |
+| `_rename_to_free_name` | New | `renameat2` with `RENAME_NOREPLACE` | two paths | `LinuxDisk.move_to_free_name` |
+| `_link_to_free_name` | New | The second way: a hard link, then the old name is removed | two paths | `LinuxDisk.move_to_free_name` |
+
+Removed: `remove_placeholder`.
 
 ### `engine/pieces.py` and `engine/resume.py`
 | Name | New or changed | What it does | Input → output | Called by |
@@ -60,6 +74,7 @@ milestone files that named changed functions.
 | `PieceMap` (dataclass) | New | All pieces, their size and the progress, at one moment | - | `Download.piece_map`, `show_part` |
 | `PieceBoard.fetching` | New | The running attempts that are still wanted | none → list of `PieceProgress` | `Download.piece_map` |
 | `show_part`, `Existing.show` | Changed | Give a `PieceMap` instead of a list | `PartRecord`, networks by piece → `PieceMap` | `DownloadManager.piece_map`, `Existing.show`; `Download.piece_map` |
+| `was_moved` | Changed | Also true if the file has both names | `PartRecord`, final path → yes/no | as before |
 
 ### `engine/downloader.py`, `engine/whole.py`, `engine/manager.py` and `engine/command.py`
 | Name | New or changed | What it does | Input → output | Called by |
@@ -68,7 +83,8 @@ milestone files that named changed functions.
 | `Download.piece_map` | Changed, was `pieces` | Also the piece size and the progress | none → `PieceMap` | `DownloadManager.piece_map` |
 | `Download._in_one_go` | Changed | Records the complete file as one piece | report, link, members → path | `_run` |
 | `Download._complete` | Changed | Always reads the file, then publishes it | part → path | `_in_pieces`, `_in_one_go`, `_finish_without_network` |
-| `Download._publish` | Changed | Records the SHA-256 with the final name | part, SHA-256 → path | `_complete` |
+| `Download._finish_without_network` | Changed | Also removes the old name of a file that has both | none → path or `None` | `_run` |
+| `Download._publish` | Changed | Records the SHA-256 with the final name, then moves the file there. If the name is taken, it tries the next one | part, SHA-256 → path | `_complete` |
 | `WholeDownload.run` | Changed | Remembers the network that delivered the file, in `network` | none | `_in_one_go` |
 | `DownloadManager.piece_map` | Changed, was `pieces` | Gives a `PieceMap` | ID → `PieceMap` | `Routes.show`, `LiveUpdates._show` |
 | `format_progress` | Changed | Other words if there is no checksum | `Progress` → lines | `ProgressPrinter.show` |
@@ -107,7 +123,11 @@ milestone files that named changed functions.
   saved is not full, two networks that race, a pause.
 - `test_static.py`: the types of the files, the security policy, strangers, addresses that try to leave the
   folder, a missing build, and finding the folder from anywhere.
-- New cases in `test_pieces.py`, `test_store.py`, `test_resume.py` and `test_get_command.py`.
+- `test_kill_steps.py`: a real process is killed before and after every step of finishing, for both ways of
+  renaming, and once more while it continues. Each case also runs with a user who takes the name after the
+  kill. Another test fails if a new step is missing in the list.
+- New cases in `test_pieces.py`, `test_store.py`, `test_resume.py`, `test_storage.py` and
+  `test_get_command.py`.
 
 ## 4. Flow
 **The end of a download**
@@ -116,8 +136,16 @@ milestone files that named changed functions.
    `_show_verified` remembers the number of bytes, which the live updates send.
 3. If there is a checksum, `_compare` checks it. If it is wrong, `_stopped` records `failed`, and
    `change_state` records `wrong` with it.
-4. Otherwise `_publish` records the final name and the SHA-256 together, renames the file and calls
-   `complete`, which records the result and the time.
+4. Otherwise `_publish` syncs the file. `find_free_name` chooses a name, and `set_final_path` records it
+   together with the SHA-256. Then `move_to_free_name` renames the file. If somebody took the name
+   meanwhile, this begins again with the next one.
+5. `complete` records the result and the time.
+
+**After a kill during these steps**
+1. `_finish_without_network` calls `was_moved`: is the file with the recorded final name ours? The inode
+   and the size must be right, and a `.part` file may only be there if it is the same file.
+2. If so, only the last steps are left. `remove_second_name` removes the `.part` name if it is still there.
+3. If not, the file still has its `.part` name. It is read again and gets the next free name.
 
 **Progress inside a piece**
 1. `fetch_piece` counts each chunk in `Attempt.received`, as before.
@@ -153,3 +181,20 @@ milestone files that named changed functions.
   it is in state 2 until it is safe on the disk, and only then in state 3.
 - **The result is cleared by every new try,** so that an old `wrong` can never stand beside a new file.
 - **Old downloads keep `null`.** Nobody knows their SHA-256 without reading files that may be changed.
+- **No empty file that holds the name.** A kill between creating and recording it left it behind, and nobody
+  could tell it from an empty file of the user. Now the name is only recorded, and the rename itself
+  refuses to replace a file. The kernel checks and renames in one step.
+- **A hard link is the second way,** for drives that do not know this rename, such as NFS. It never replaces
+  a file either. It needs two steps, so a kill can leave one file with two names. The inode proves that.
+- **If a drive can do neither, the download stops with an error** and the complete `.part` file is kept. A normal
+  rename would be possible, but could replace a file of the user.
+- **Splice deletes no empty files any more,** not with cancel and not with a restart.
+
+### Known limits
+- Empty files that the old bug left are still there. Splice does not touch them, because they could belong to
+  the user.
+- On FAT and exFAT drives the inode can change when they are connected again. If Splice is killed between the
+  rename and the last record, and the drive is removed before it continues, it does not recognise the file.
+  The file is complete and has its right name, but the download cannot be continued.
+- The safe rename was tested on the drives of one computer, and the hard link with a simulated error. Neither
+  was tested on a real FAT, exFAT or network drive.

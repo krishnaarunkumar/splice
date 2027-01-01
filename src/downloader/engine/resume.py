@@ -3,6 +3,7 @@
 The database alone is never trusted: the part file and the server are both checked.
 """
 
+import os
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from enum import Enum, auto
@@ -210,10 +211,14 @@ def accept_new_link(
 def was_moved(part: PartRecord, final_path: Path) -> bool:
     """Blocks. True if a kill came between the rename and the last record."""
     try:
-        if part.path.exists():
-            return False
         found = final_path.lstat()
+        # Usually the old name is gone. On some drives the file can have both for a
+        # moment. Any other file there means that ours was not moved.
+        if os.path.lexists(part.path) and not os.path.samestat(
+            part.path.lstat(), found
+        ):
+            return False
     except OSError:
         return False
-    # A rename keeps the inode. Our empty placeholder has another one.
+    # Moving keeps the inode. A file of the user at this name has another one.
     return found.st_ino == part.inode and part.version.size in (None, found.st_size)

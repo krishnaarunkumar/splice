@@ -26,7 +26,6 @@ from downloader.engine.storage import (
     PartCheck,
     delete_part,
     look_at_part,
-    remove_placeholder,
 )
 from downloader.netif.source import Platform
 from downloader.probe.checker import check_link
@@ -174,8 +173,6 @@ async def cancel(
         )
         if found is PartCheck.REPLACED and not delete_replaced:
             kept = part.path
-        if record.final_path is not None:
-            await asyncio.to_thread(remove_placeholder, record.final_path)
     # After the file, because a file that no record knows would be left forever.
     await store.cancel(download_id)
     return kept

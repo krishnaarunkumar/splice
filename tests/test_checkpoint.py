@@ -197,7 +197,7 @@ async def test_failed_rename_keeps_the_part_file(
         raise OSError(5, "Input/output error")
 
     server = FileServer(random_file())
-    monkeypatch.setattr(os, "rename", fail)
+    monkeypatch.setattr(LinuxDisk, "move_to_free_name", fail)
     async with downloading(server, tmp_path) as (download, _):
         with pytest.raises(StorageError):
             await download.run()

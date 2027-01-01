@@ -5,7 +5,6 @@ import errno
 import hashlib
 import os
 import shutil
-import stat
 from collections.abc import AsyncIterator, Awaitable, Callable
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import asynccontextmanager
@@ -16,7 +15,7 @@ from pathlib import Path
 from downloader.engine.local import Disk
 from downloader.engine.models import Checksum, DownloadError, ErrorCode
 from downloader.engine.tasks import finish_first
-from downloader.probe.headers import NAME_BYTES, shorten
+from downloader.probe.headers import NAME_BYTES, clean, shorten
 
 PART_SUFFIX = ".part"
 # Room for ".part" and a number such as " (123)".
@@ -168,18 +167,6 @@ def delete_part(path: Path, inode: int, *, even_if_replaced: bool) -> PartCheck:
     return found
 
 
-def remove_placeholder(path: Path) -> None:
-    """Remove the empty file that reserved a final name, after a kill left it."""
-    try:
-        found = path.lstat()
-        if stat.S_ISREG(found.st_mode) and found.st_size == 0:
-            path.unlink()
-    except FileNotFoundError:
-        pass
-    except OSError as error:
-        raise _explain(error) from error
-
-
 def write_at(part: PartFile, data: bytes | bytearray, offset: int) -> None:
     """Safe from several threads at once: pwrite uses no shared file position."""
     view = memoryview(data)
@@ -218,28 +205,35 @@ def sync_folder(folder: Path, disk: Disk) -> None:
         raise _explain(error) from error
 
 
-def reserve_name(part: PartFile) -> Path:
-    """Take a free final name with an empty file of our own.
+def find_free_name(part: PartFile, first: int) -> tuple[Path, int]:
+    """The next final name that is free now, and its number. Creates nothing."""
+    number = first
+    while True:
+        target = part.path.parent / numbered_name(part.wanted_name, number)
+        if not os.path.lexists(target):
+            return target, number
+        number += 1
 
-    rename() would silently replace a file that is already there.
-    """
-    number = 0
+
+def move_to_free_name(part: PartFile, target: Path, disk: Disk) -> bool:
+    """False if somebody took the name meanwhile. That file is not touched."""
     try:
-        while True:
-            target = part.path.parent / numbered_name(part.wanted_name, number)
-            number += 1
-            try:
-                os.close(os.open(target, os.O_WRONLY | os.O_CREAT | os.O_EXCL))
-            except FileExistsError:
-                continue
-            return target
+        return disk.move_to_free_name(part.path, target)
     except OSError as error:
+        if error.errno == errno.ENOTSUP:
+            raise StorageError(
+                "The download is complete, but this drive cannot rename a file without "
+                "a risk of replacing another one. It is kept as "
+                f"{clean(str(part.path))}"
+            ) from error
         raise _explain(error) from error
 
 
-def move_to_reserved(part: PartFile, target: Path) -> None:
+def remove_second_name(part: Path, final: Path) -> None:
+    """A kill can leave one file with both names. Only then is the old one removed."""
     try:
-        os.rename(part.path, target)
+        if part.exists() and os.path.samestat(part.lstat(), final.lstat()):
+            part.unlink()
     except OSError as error:
         raise _explain(error) from error
 

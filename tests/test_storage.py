@@ -5,24 +5,26 @@ import errno
 import hashlib
 import os
 import threading
+from collections.abc import Callable
 from contextlib import AbstractAsyncContextManager
 from pathlib import Path
 
 import pytest
 
-from downloader.engine import storage
+from downloader.engine import local_linux, storage
 from downloader.engine.local_linux import LinuxDisk
 from downloader.engine.models import Checksum
 from downloader.engine.storage import (
     ChecksumMismatchError,
     PartFile,
     StorageError,
-    move_to_reserved,
+    find_free_name,
+    move_to_free_name,
     numbered_name,
     open_part_file,
     parse_checksum,
     read_fingerprint,
-    reserve_name,
+    remove_second_name,
     write_at,
 )
 from downloader.engine.tasks import finish_first
@@ -40,8 +42,8 @@ def opened(
 
 
 def publish(part: PartFile) -> Path:
-    target = reserve_name(part)
-    move_to_reserved(part, target)
+    target, _ = find_free_name(part, 0)
+    assert move_to_free_name(part, target, LinuxDisk())
     return target
 
 
@@ -102,6 +104,55 @@ async def test_existing_files_are_never_replaced(tmp_path: Path) -> None:
     assert (tmp_path / "a.bin").read_text() == "mine"
     assert (tmp_path / "a (1).bin.part").read_text() == "mine too"
     assert (tmp_path / "a (2).bin").read_text() == "also mine"
+
+
+def refuse(number: int) -> Callable[..., None]:
+    def refused(*_: object) -> None:
+        raise OSError(number, os.strerror(number))
+
+    return refused
+
+
+@pytest.mark.parametrize("safe_rename", [True, False])
+async def test_taken_name_is_never_replaced(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, safe_rename: bool
+) -> None:
+    if not safe_rename:
+        monkeypatch.setattr(local_linux, "_rename_to_free_name", refuse(errno.EINVAL))
+    (tmp_path / "empty").touch()
+    (tmp_path / "broken link").symlink_to("nowhere")
+    async with opened(tmp_path, "a.bin", 1) as part:
+        for name in ("empty", "broken link"):
+            assert not move_to_free_name(part, tmp_path / name, LinuxDisk())
+        assert part.path.exists()
+        assert move_to_free_name(part, tmp_path / "a.bin", LinuxDisk())
+        assert (tmp_path / "a.bin").stat().st_ino == part.inode
+    assert (tmp_path / "empty").stat().st_size == 0
+    assert (tmp_path / "broken link").is_symlink()
+    assert sorted(os.listdir(tmp_path)) == ["a.bin", "broken link", "empty"]
+
+
+async def test_drive_without_any_safe_rename(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(local_linux, "_rename_to_free_name", refuse(errno.EINVAL))
+    monkeypatch.setattr(os, "link", refuse(errno.EPERM))
+    async with opened(tmp_path, "a.bin", 1) as part:
+        with pytest.raises(StorageError, match=r"kept as .*a\.bin\.part"):
+            move_to_free_name(part, tmp_path / "a.bin", LinuxDisk())
+    assert os.listdir(tmp_path) == ["a.bin.part"]
+
+
+def test_only_a_second_name_of_the_same_file_is_removed(tmp_path: Path) -> None:
+    part, final = tmp_path / "a.part", tmp_path / "a"
+    final.write_text("same")
+    part.write_text("same")
+    remove_second_name(part, final)
+    assert part.exists()
+    part.unlink()
+    os.link(final, part)
+    remove_second_name(part, final)
+    assert os.listdir(tmp_path) == ["a"]
 
 
 def test_long_names_leave_room_for_the_ending() -> None:

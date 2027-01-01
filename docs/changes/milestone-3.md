@@ -92,7 +92,7 @@ Everything in `engine/` is new. Methods are written as `Class.method`.
 | `ChecksumMismatchError` | New | The complete file is not the expected one | text | `verify_checksum` |
 | `PartFile` (dataclass) | New | Open file, its path and the wanted name | - | `create_part_file` |
 | `_explain` | New | Turns a disk error into a clear text | `OSError` → `StorageError` | the storage functions |
-| `numbered_name` | New | `file (1).iso` and so on | name, number → name | `create_part_file`, `reserve_name` |
+| `numbered_name` | New | `file (1).iso` and so on | name, number → name | `create_part_file`, `find_free_name` |
 | `create_part_file` | New | Checks free space, creates the file | folder, name, size → `PartFile` | `_open_part`, in a thread |
 | `write_at` | New | `os.pwrite` until everything is written | part, data, offset | `_store`, `_write`, in a thread |
 | `_in_thread` | New | Runs a function in a thread to its end | function, arguments → result | `open_part_file`, `verify_checksum` |

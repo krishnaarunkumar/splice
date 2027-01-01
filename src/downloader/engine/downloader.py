@@ -36,11 +36,11 @@ from downloader.engine.storage import (
     PartFile,
     create_part_file,
     delete_part,
-    move_to_reserved,
+    find_free_name,
+    move_to_free_name,
     open_part_file,
     read_fingerprint,
-    remove_placeholder,
-    reserve_name,
+    remove_second_name,
     set_size,
     sync_folder,
     sync_part,
@@ -399,6 +399,7 @@ class Download:
         if final_path is not None and moved:
             await self._store.change_state(self._id, DownloadState.DOWNLOADING)
             self._count_done = lambda: existing.part.version.size or 0
+            await asyncio.to_thread(remove_second_name, existing.part.path, final_path)
             await asyncio.to_thread(sync_folder, final_path.parent, self._disk)
             await self._store.complete(self._id)
             return final_path
@@ -572,8 +573,6 @@ class Download:
         old = self._record.part
         if old is None or not self._options.restart:
             return
-        if self._record.final_path is not None:
-            await asyncio.to_thread(remove_placeholder, self._record.final_path)
         agreed = self._options.delete_replaced
         found = await asyncio.to_thread(
             delete_part, old.path, old.inode, even_if_replaced=agreed
@@ -666,19 +665,13 @@ class Download:
     async def _publish(self, part: PartFile, sha256: str) -> Path:
         """Each step is safe on disk before the next one relies on it."""
         await asyncio.to_thread(sync_part, part, self._disk)
-        if self._existing and self._record.final_path is not None:
-            await asyncio.to_thread(remove_placeholder, self._record.final_path)
-        target = await asyncio.to_thread(reserve_name, part)
-        try:
-            # Recorded first: after a power cut, this says where the file went.
+        number, moved = 0, False
+        while not moved:
+            target, number = await asyncio.to_thread(find_free_name, part, number)
+            # Recorded first: after a kill, this says where the file may be. Its inode
+            # then shows whether it is really ours.
             await self._store.set_final_path(self._id, target, sha256)
-            await asyncio.to_thread(move_to_reserved, part, target)
-        except DownloadError:
-            # Only our own empty file. The download is still in the part file.
-            await asyncio.to_thread(target.unlink, missing_ok=True)
-            with suppress(StoreError):
-                await self._store.set_final_path(self._id, None)
-            raise
+            moved = await asyncio.to_thread(move_to_free_name, part, target, self._disk)
         self.unfinished = None
         await asyncio.to_thread(sync_folder, target.parent, self._disk)
         await self._store.complete(self._id)

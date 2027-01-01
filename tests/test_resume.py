@@ -14,6 +14,7 @@ from engine_fakes import (
     FileServer,
     bench,
     check_saved,
+    downloading,
     is_check,
     random_file,
     saved_state,
@@ -22,7 +23,9 @@ from fakes import FakeNetworks
 from link_fakes import networks
 
 from downloader.engine import downloader
+from downloader.engine.actions import cancel
 from downloader.engine.downloader import Download, LinkRefusedError
+from downloader.engine.local_linux import LinuxDisk
 from downloader.engine.models import Checksum, DownloadError, FileVersion
 from downloader.engine.resume import (
     Match,
@@ -347,10 +350,11 @@ async def test_kill_just_before_the_rename(
     server = FileServer(random_file())
     async with bench(server, tmp_path) as item:
         with monkeypatch.context() as patch:
-            patch.setattr(downloader, "move_to_reserved", killed)
+            patch.setattr(downloader, "move_to_free_name", killed)
             with pytest.raises(RuntimeError):
                 await (await item.again()).run()
-        assert sorted(os.listdir(tmp_path)) == ["file.bin", "file.bin.part"]
+        # The name is only recorded. No empty file holds it.
+        assert os.listdir(tmp_path) == ["file.bin.part"]
         result = await (await item.again()).run()
     check_saved(result, server)
     assert os.listdir(tmp_path) == ["file.bin"]
@@ -378,6 +382,51 @@ async def test_kill_just_after_the_rename(
     check_saved(result, server)
     assert result.path.name == "file.bin"
     assert server.requests == []
+
+
+@pytest.mark.parametrize("how", ["restart", "cancel"])
+async def test_empty_file_of_the_user_is_never_deleted(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, how: str
+) -> None:
+    """The record names this path after the kill, but the file there is not ours."""
+
+    def killed(*_: object) -> None:
+        raise RuntimeError
+
+    server = FileServer(random_file())
+    mine = tmp_path / "file.bin"
+    async with bench(server, tmp_path) as item:
+        with monkeypatch.context() as patch:
+            patch.setattr(downloader, "move_to_free_name", killed)
+            with pytest.raises(RuntimeError):
+                await (await item.again()).run()
+        mine.touch()
+        if how == "cancel":
+            await cancel(item.store, item.number, delete_replaced=False)
+            assert os.listdir(tmp_path) == ["file.bin"]
+        else:
+            result = await (await item.again(RESTART)).run()
+            assert result.path.name == "file (1).bin"
+            check_saved(result, server)
+    assert mine.read_bytes() == b""
+
+
+async def test_name_that_is_taken_in_the_last_moment(tmp_path: Path) -> None:
+    class Race(LinuxDisk):
+        """Somebody creates the file just before we rename ours."""
+
+        def move_to_free_name(self, source: Path, target: Path) -> bool:
+            if target.name != "file (2).bin":
+                target.touch()
+            return super().move_to_free_name(source, target)
+
+    server = FileServer(random_file())
+    async with downloading(server, tmp_path, disk=Race()) as (download, _):
+        result = await download.run()
+    check_saved(result, server)
+    assert result.path.name == "file (2).bin"
+    assert sorted(os.listdir(tmp_path)) == ["file (1).bin", "file (2).bin", "file.bin"]
+    assert (tmp_path / "file.bin").stat().st_size == 0
 
 
 async def test_last_network_disappears_before_the_link_check(tmp_path: Path) -> None:

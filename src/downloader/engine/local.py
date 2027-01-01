@@ -16,6 +16,14 @@ class Disk(Protocol):
         """Make new and changed file names in the folder safe."""
         ...
 
+    def move_to_free_name(self, source: Path, target: Path) -> bool:
+        """Rename a file in its folder. False, and no change, if the name is taken.
+
+        Never replaces a file, not even an empty one, and not even if it appears in the
+        last moment. After a kill the file has its old name, its new name, or both.
+        """
+        ...
+
     def lower_priority(self) -> None:
         """Let all other threads go first, from now on. Only for the calling thread."""
         ...

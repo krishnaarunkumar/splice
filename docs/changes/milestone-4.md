@@ -108,7 +108,7 @@ not listed.
 | `DownloadStore.cancel` | New | Forgets the file and pieces, keeps link and usage | ID | `_cancel` |
 | `DownloadStore.remove` | New | Deletes the download; adds its usage to `removed_usage` | ID | `_remove` |
 | `DownloadStore.used_on` | New | All bytes of each network on one day, also of removed downloads | day → bytes by network | only tests; for the data limits of milestone 7 |
-| `DownloadStore.set_final_path` | New | Records the final name before the rename | ID, path or `None` | `_publish` |
+| `DownloadStore.set_final_path` | New | Records the final name before the rename | ID, path, SHA-256 | `_publish` |
 | `DownloadStore.complete` | New | Marks it as completed, removes the query string | ID | `_publish`, `_finish_without_network` |
 | `DownloadStore.save_progress` | New | Records pieces and usage in one transaction | ID, piece numbers, usage | `Checkpoint._save_now` |
 | `DownloadStore.completed_pieces` | New | The recorded pieces and their networks | ID → network by piece number | `_restore` |
@@ -184,10 +184,10 @@ not listed.
 | `PartCheck` (enum) | New | Same, missing, replaced | - | `look_at_part` |
 | `look_at_part` | New | Is it still our file? | path, inode → `PartCheck` | `delete_part`, `find_old_file` |
 | `delete_part` | New | **The only place that deletes a `.part` file** | path, inode, agreed → `PartCheck` | `_cancel`, `_delete_old_part` |
-| `remove_placeholder` | New | Removes our empty file after a kill during the rename | path | `_publish`, `_delete_old_part`, `_cancel` |
+| `remove_placeholder` | New, removed in milestone 6 | Removed our empty file after a kill during the rename | path | `_publish`, `_delete_old_part`, `_cancel` |
 | `set_size` | New | Gives the file its size; replaces `cut_to` | part, size | `_in_pieces`, `WholeDownload._receive` |
 | `sync_part`, `sync_folder` | New | Make data and names safe, explain errors | part or folder, disk | `Checkpoint._sync`, `_publish`; `open_part_file` |
-| `reserve_name`, `move_to_reserved` | New | Take a free final name, then rename; replace `publish` | part → path; part, path | `_publish` |
+| `reserve_name`, `move_to_reserved` | New, replaced in milestone 6 by `find_free_name` and `move_to_free_name` | Took a free final name with an empty file, then renamed | part → path; part, path | `_publish` |
 | `open_part_file` | Changed | Creates or reopens, records, closes; never deletes | function, disk, function that records → `PartFile` | `_open_part`, `_reopen` |
 | `verify_checksum` | Changed, `read_fingerprint` since milestone 6 | Reports how much it has read; the error shows both values | part, checksum, function for progress | `_complete` |
 

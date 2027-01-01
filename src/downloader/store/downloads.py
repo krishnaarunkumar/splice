@@ -368,7 +368,7 @@ class DownloadStore:
         await self._database.run(work)
 
     async def set_final_path(
-        self, download_id: int, path: Path | None, sha256: str | None = None
+        self, download_id: int, path: Path, sha256: str | None
     ) -> None:
         """Both together: after a kill, the file is complete and not read again."""
 
@@ -376,7 +376,7 @@ class DownloadStore:
             with transaction(connection):
                 connection.execute(
                     "UPDATE downloads SET final_path = ?, sha256 = ? WHERE id = ?",
-                    (None if path is None else os.fsencode(path), sha256, download_id),
+                    (os.fsencode(path), sha256, download_id),
                 )
 
         await self._database.run(work)
