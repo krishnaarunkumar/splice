@@ -106,7 +106,7 @@ The status stands at the top right of every screen, as an icon and a word.
 ### Nothing is downloading
 - The church is seen from a few steps back, at night. The window is empty, the moon stands behind it, and its
   light lies on the floor. Candles burn on both sides.
-- The words: "All is quiet", and how to start a download. Below are the files that are paused, failed or just
+- The words: "All is quiet", and the button "Check a link", which leads to the link checker. Below are the files that are paused, failed or just
   finished, and then the networks.
 - Its 84 panes stand for no file. They have no numbers and no network colours.
 - On a narrow window the picture is above the text and scrolls away with it.
@@ -281,12 +281,21 @@ dark bricks, warm light from the two lower corners, and the soft light of a colo
 These colours mean nothing. There is no window, and nothing in the background moves.
 
 **Navigation.** Five words in one line at the top: Downloads, Link checker, Networks, History, Settings. The
-current one has a 3 px line in `--text` below it. On a narrow window the line can be scrolled.
+current one has a 3 px line in `--text` below it. On a narrow window the line can be scrolled. The current
+name is always in view.
 
-**Link checker.** One wide field and the button "Check link". The answer is a title in words, such as "Ready
-for several networks", then the explanation and the next step. Below it is one row for each network: name,
-outcome in words, size. The button "Start download" appears only if the link works. While it checks, the
-page says so. It shows no percentage, because the API does not give one.
+**Link checker.** A large box for the link, a smaller one for an optional checksum, and the button "Check link".
+The answer stands on the right, or below on a narrow window. It is a title in words, such as "Ready for several
+networks", then the explanation, the next step and the details of the file. Below them is one row for each
+network: name, size, and the outcome in words.
+- While it checks, the page names the connected networks and says so. It shows no percentage, because the API does
+  not give one.
+- The button "Start download" appears only if the link works. It is then the main button. The page goes to
+  Downloads, and this file has the window.
+- A mistake in a box stands below it: an empty or invalid link, several links, or a wrong checksum format.
+- SHA-256, SHA-512, SHA-1 and MD5 are recognised by their length, so their name is not needed.
+- A change of the link removes the old result. A look at Downloads does not. A logout clears everything.
+- If a file ends while this page is open, its ending waits until Downloads is seen.
 
 **Networks.** One row for each network: an icon for its type, its name, the interface and the status in
 words. On the right is the amount used today and the limit, as "52 MB of 2 GB", with a thin line if there is

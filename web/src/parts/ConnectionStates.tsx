@@ -3,19 +3,8 @@ import { type ReactNode, useEffect, useRef, useState } from "react";
 import type { Connection } from "../api/live.ts";
 import { live, orders, useOrders } from "../live.ts";
 import { timeText } from "../words.ts";
+import { Button } from "./Button.tsx";
 import { Command } from "./Command.tsx";
-
-function Button({ onClick, children }: { onClick: () => void; children: ReactNode }) {
-  return (
-    <button
-      type="button"
-      onClick={onClick}
-      className="min-h-11 cursor-pointer rounded-button bg-button px-5 font-semibold hover:bg-button-hover wide:min-h-10"
-    >
-      {children}
-    </button>
-  );
-}
 
 export function Connecting() {
   return <p className="appear-late pt-8 text-step text-soft">Connecting to Splice…</p>;

@@ -2,6 +2,7 @@ import { useSyncExternalStore } from "react";
 
 import { ask } from "./api/client.ts";
 import { LiveConnection, type LiveState } from "./api/live.ts";
+import { LinkCheck, type LinkCheckState } from "./api/linkCheck.ts";
 import { Orders, type OrderState } from "./api/orders.ts";
 
 /** One for the whole page. It lives outside React, so no screen can close it. */
@@ -14,8 +15,20 @@ export const orders = new Orders({
   later: (milliseconds, action) => void setTimeout(action, milliseconds),
 });
 
+/** Also outside React, so that a look at Downloads does not lose the pasted link. */
+export const linkCheck = new LinkCheck({
+  check: (url) => ask("POST", "/api/link-check", { url }),
+  create: (url, checksum) => ask("POST", "/api/downloads", { url, checksum }),
+});
+
 export function startLive(): void {
   live.subscribe(orders.look);
+  live.subscribe(() => {
+    // Somebody else may sit here now.
+    if (live.getState().connection.kind === "logged_out") {
+      linkCheck.forget();
+    }
+  });
   live.connect();
   // After a login in another tab, or after the computer slept.
   document.addEventListener("visibilitychange", () => {
@@ -32,4 +45,8 @@ export function useLive(): LiveState {
 
 export function useOrders(): OrderState {
   return useSyncExternalStore(orders.subscribe, orders.getState);
+}
+
+export function useLinkCheck(): LinkCheckState {
+  return useSyncExternalStore(linkCheck.subscribe, linkCheck.getState);
 }

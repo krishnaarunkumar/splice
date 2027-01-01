@@ -53,14 +53,16 @@ export function isLeavingSoon(
   return shown.state === "completed" || downloads.some((item) => FIRST.includes(item.state));
 }
 
-export function useShown(state: LiveState) {
+/** `isSeen` is false while another screen is open. */
+export function useShown(state: LiveState, isSeen: boolean) {
   const [last, setLast] = useState<Choice | null>(null);
   const choice = choose(state, last);
   const shown =
     [...state.downloads, ...state.completed].find((item) => item.id === choice?.id) ??
     null;
   useEffect(() => setLast(choice), [choice]);
-  const isLeaving = isLeavingSoon(shown, choice, state.downloads);
+  // Its ending waits until somebody can see it, so the window has to wait too.
+  const isLeaving = isSeen && isLeavingSoon(shown, choice, state.downloads);
   useEffect(() => {
     if (!isLeaving) {
       return;

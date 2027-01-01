@@ -38,8 +38,8 @@ uv run splice version
 `make run` starts `splice serve`, the server for the dashboard. Run `make build` first: it puts
 the page into the package, where the server finds it. The dashboard is still being built. It shows a
 running download as a window of glass, which fills with the real progress of every piece. At the end
-the fingerprint of the file becomes a picture in the window. Start one
-with `splice add`.
+the fingerprint of the file becomes a picture in the window. To start
+one, paste its link on the page "Link checker", or use `splice add`.
 
 `make dev` shows changes of the page at once. It needs a running server:
 1. Start `uv run splice serve` and open its login link.

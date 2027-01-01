@@ -80,7 +80,7 @@ export class Orders {
       this.look();
     } catch (error) {
       this.finish(id);
-      this.change((next) => next.problems.set(id, problemOf(error)));
+      this.change((next) => next.problems.set(id, problemOf(error, LOOK_LATER)));
     }
   };
 
@@ -121,14 +121,15 @@ export class Orders {
   }
 }
 
-function problemOf(error: unknown): Problem {
+const LOOK_LATER =
+  "Wait until the page is connected again, and look if it was done.";
+
+/** `ifSilent` is the next step if nobody answered, because then the server gives none. */
+export function problemOf(error: unknown, ifSilent: string): Problem {
   if (error instanceof ApiError) {
     return { message: error.message, action: error.action };
   }
-  return {
-    message: "Splice does not answer.",
-    action: "Wait until the page is connected again, and look if it was done.",
-  };
+  return { message: "Splice does not answer.", action: ifSilent };
 }
 
 /** The button that stands first. null: nothing is left to do. */

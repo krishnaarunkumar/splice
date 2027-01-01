@@ -1,12 +1,15 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 
+import type { LiveState } from "./api/live.ts";
 import type { Download } from "./api/types.ts";
 import type { Workshop } from "./art/workshop.ts";
-import { live, useLive } from "./live.ts";
+import { linkCheck, live, useLinkCheck, useLive } from "./live.ts";
 import { Connecting, KeptFiles, LoggedOut, Notice } from "./parts/ConnectionStates.tsx";
 import { Header } from "./parts/Header.tsx";
 import { type Mode, Room, usePageSize } from "./parts/Room.tsx";
+import { goTo, useScreen } from "./screen.ts";
 import { Downloads } from "./screens/Downloads.tsx";
+import { LinkChecker } from "./screens/LinkChecker.tsx";
 import { Working } from "./screens/Working.tsx";
 import { useShown } from "./shown.ts";
 import { networksOf } from "./shownGlass.ts";
@@ -24,29 +27,38 @@ export function App() {
   const state = useLive();
   const size = usePageSize();
   const [workshop, setWorkshop] = useState<Workshop | null>(null);
-  const { shown, show, leave } = useShown(state);
+  const isChecker = useScreen() === "link-checker";
+  const { shown, show, leave } = useShown(state, !isChecker);
+  useOpenStarted(state, show);
   const { kind } = state.connection;
   const isLive = kind === "live";
   const isIn = kind !== "logged_out";
-  const mode: Mode = !state.known || !isIn ? "calm" : modeOf(shown);
+  const mode: Mode = !state.known || !isIn || isChecker ? "calm" : modeOf(shown);
   const map = shown ? live.model.maps.get(shown.id) : undefined;
   const ofFile = shown && networksOf(shown, map, state.networks);
   const networks =
     ofFile?.named.length ?? state.networks.filter((item) => item.connected).length;
   const notice = (
     <>
-      <Notice connection={state.connection} known={state.known} />
+      <Notice connection={state.connection} known={state.known && !isChecker} />
       <KeptFiles />
     </>
   );
   return (
     <>
       <Room mode={mode} size={size} networks={networks} onReady={setWorkshop} />
-      <Header connection={state.connection} />
+      <Header
+        connection={state.connection}
+        screen={isChecker ? "link-checker" : "downloads"}
+        width={size.width}
+      />
       <main className={`px-5 wide:px-[2.8%] ${TEXT_PLACE[mode]}`}>
         {!isIn && <LoggedOut />}
         {isIn && kind === "connecting" && !state.known && <Connecting />}
-        {isIn && !shown && notice}
+        {isIn && (isChecker || !shown) && notice}
+        {isIn && isChecker && state.known && (
+          <LinkChecker networks={state.networks} isLive={isLive} />
+        )}
         {mode === "quiet" && <Downloads state={state} isLive={isLive} onShow={show} />}
         {mode !== "calm" && shown && ofFile && (
           <Working
@@ -70,6 +82,35 @@ export function App() {
       </main>
     </>
   );
+}
+
+/** The live updates are at most a quarter of a second behind the answer. */
+const LISTED_WITHIN = 3000;
+
+/** Puts a download that was just started into the window, as soon as the page knows it. */
+function useOpenStarted(state: LiveState, show: (download: Download) => void): void {
+  const { started } = useLinkCheck();
+  const found = [...state.downloads, ...state.completed].find(
+    (item) => item.id === started,
+  );
+  useEffect(() => {
+    if (found) {
+      show(found);
+      openDownloads();
+    }
+  }, [found]);
+  useEffect(() => {
+    if (started !== null) {
+      // The connection may have broken. The list of files then shows it later.
+      const timer = setTimeout(openDownloads, LISTED_WITHIN);
+      return () => clearTimeout(timer);
+    }
+  }, [started]);
+}
+
+function openDownloads(): void {
+  linkCheck.forget();
+  goTo("downloads");
 }
 
 /** Without a fingerprint there is no picture, and then we stay at the window. */

@@ -1,8 +1,9 @@
 # Milestone 6: the dashboard
 
-Parts 1 to 5 are built: what the API was missing for the design, serving the built page, the
-development page, the base of the dashboard with its live connection, and the glass window while
-downloading. The endings and the buttons come next.
+Parts 1 to 7 are built: what the API was missing for the design, serving the built page, the
+development page, the base of the dashboard with its live connection, the glass window while
+downloading, the endings with the buttons of a file, and the link checker. Part 7 changed no Python
+code: its page uses `POST /api/link-check` and `POST /api/downloads` as they were.
 
 ## 1. Summary
 Every finished file is now read once more before it gets its final name, also without a checksum.
@@ -14,8 +15,8 @@ logged-in browsers.
 
 `make dev` can now use the API. No Python code was changed for this.
 
-The new command `splice add LINK` gives a download to the running server, so that the page can show it
-live before it has a button for this.
+The new command `splice add LINK` gives a download to the running server from a terminal. The page shows
+it live, as if it was started there.
 
 A network now keeps its number and its colour in a download until that ends. Both are in the database, so a
 pause or a restart of the server does not change them.

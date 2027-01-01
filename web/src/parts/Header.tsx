@@ -6,8 +6,10 @@ import {
   Radio,
   Unplug,
 } from "lucide-react";
+import { useEffect, useRef } from "react";
 
 import type { Connection } from "../api/live.ts";
+import { type ScreenId, SCREENS } from "../screen.ts";
 import { HeaderMenu } from "./HeaderMenu.tsx";
 
 const STATUS: Record<Connection["kind"], { icon: LucideIcon; word: string }> = {
@@ -18,24 +20,32 @@ const STATUS: Record<Connection["kind"], { icon: LucideIcon; word: string }> = {
   logged_out: { icon: LockKeyhole, word: "Logged out" },
 };
 
-/** Only screens that are finished. The others are added when they are built. */
-const SCREENS = [{ name: "Downloads", address: "#downloads" }];
+interface Props {
+  connection: Connection;
+  screen: ScreenId;
+  /** Of the page. */
+  width: number;
+}
 
-export function Header({ connection }: { connection: Connection }) {
+export function Header({ connection, screen, width }: Props) {
   const { icon: Icon, word } = STATUS[connection.kind];
+  const current = useRef<HTMLAnchorElement>(null);
+  // On a narrow page not all names fit beside each other.
+  useEffect(() => current.current?.scrollIntoView({ block: "nearest" }), [screen, width]);
   const needsCare = connection.kind !== "live" && connection.kind !== "connecting";
   return (
     <header className="flex min-h-14 items-center gap-4 border-b border-line px-5 wide:gap-8 wide:px-[2.8%]">
       <span className="font-display text-title font-black">Splice</span>
       {connection.kind !== "logged_out" && (
-        <nav aria-label="Screens" className="min-w-0 self-stretch overflow-x-auto overflow-y-hidden">
+        <nav aria-label="Screens" className="min-w-0 self-stretch overflow-x-auto overflow-y-hidden [scrollbar-width:none]">
           <ul className="flex h-full gap-5">
-            {SCREENS.map(({ name, address }) => (
-              <li key={name}>
+            {SCREENS.map(({ id, name }) => (
+              <li key={id}>
                 <a
-                  href={address}
-                  aria-current="page"
-                  className="flex h-full min-h-13 items-center border-b-3 border-transparent pt-[3px] font-semibold -outline-offset-3 aria-[current=page]:border-text"
+                  ref={id === screen ? current : undefined}
+                  href={`#${id}`}
+                  aria-current={id === screen ? "page" : undefined}
+                  className="flex h-full min-h-13 items-center whitespace-nowrap border-b-3 border-transparent pt-[3px] font-semibold -outline-offset-3 aria-[current=page]:border-text"
                 >
                   {name}
                 </a>

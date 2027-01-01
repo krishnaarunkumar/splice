@@ -126,3 +126,39 @@ export type LiveMessage =
       downloads?: DownloadChange[];
       gone?: number[];
     };
+
+export type LinkResult =
+  | "ready_multi"
+  | "single_network"
+  | "web_page"
+  | "access_denied"
+  | "link_expired_or_missing"
+  | "unreachable"
+  | "invalid_url";
+
+/** What one network found out about a link. */
+export interface NetworkCheck {
+  name: string;
+  label: string;
+  type: NetworkType;
+  message: string;
+  usable: boolean;
+  /** It can download parts of the file, and not only all of it. */
+  ranges: boolean;
+  tries: number;
+  size: number | null;
+}
+
+export interface LinkReport {
+  result: LinkResult;
+  explanation: string;
+  next_step: string;
+  warnings: string[];
+  file: {
+    name: string;
+    size: number | null;
+    content_type: string | null;
+    last_modified: string | null;
+  } | null;
+  networks: NetworkCheck[];
+}
