@@ -7,6 +7,8 @@ from dataclasses import replace
 from downloader.netif.models import NetworkInterface
 from downloader.netif.session import open_session
 from downloader.netif.source import Platform, SystemCommandError
+from downloader.netif.stage import Stage
+from downloader.probe.cause import find_cause
 from downloader.probe.headers import is_web_address
 from downloader.probe.models import (
     CheckLimits,
@@ -16,16 +18,23 @@ from downloader.probe.models import (
     Reply,
     Retry,
 )
-from downloader.probe.request import Trace, failure, request_link
+from downloader.probe.request import Trace, failure, out_of_time, request_link
 from downloader.probe.verdict import USABLE, invalid_url, judge
 
 OnRetry = Callable[[Retry], None]
+OnAnswer = Callable[[NetworkCheck], None]
 
 # Only these are worth another try. A real answer, even a bad one, stays the same.
-_NO_ANSWER = {Outcome.TIMED_OUT, Outcome.DNS_FAILED, Outcome.CONNECTION_FAILED}
+_NO_ANSWER = {
+    Outcome.TIMED_OUT,
+    Outcome.NOT_CONNECTED,
+    Outcome.DNS_FAILED,
+    Outcome.NAME_NOT_FOUND,
+    Outcome.CONNECTION_FAILED,
+}
 
 
-def _ignore(_: Retry) -> None:
+def _ignore(_: Retry | NetworkCheck) -> None:
     pass
 
 
@@ -60,11 +69,13 @@ async def check_network(
     """Never raises for a network problem, so one network cannot cancel others."""
     trace, tries = Trace(url), 1
     reply: Reply | None = None
+    reached = Stage.NOT_STARTED
     downgraded = False
     try:
         async with asyncio.timeout(limits.total_seconds):
             while True:
                 reply = await _ask_once(platform, interface, trace, limits)
+                reached = trace.progress.stage
                 if reply.outcome not in _NO_ANSWER or tries == limits.tries:
                     break
                 tries += 1
@@ -73,10 +84,13 @@ async def check_network(
                 downgraded |= trace.downgraded
                 trace = Trace(url)
     except TimeoutError:
-        # The reason of an earlier try says more than "no time left".
-        reply = reply or failure(trace, Outcome.TIMED_OUT, "No answer in time")
+        # The reason of an earlier try says more than "no time left", unless this
+        # try got further: then what stopped the earlier one works again.
+        if reply is None or trace.progress.stage > reached:
+            reply = out_of_time(trace)
     # A try that failed may already have used the http address.
     downgraded |= trace.downgraded
+    reply = await find_cause(platform, interface, reply)
     return NetworkCheck(interface, replace(reply, downgraded=downgraded), tries)
 
 
@@ -111,18 +125,23 @@ async def check_link(
     *,
     limits: CheckLimits | None = None,
     on_retry: OnRetry = _ignore,
+    on_answer: OnAnswer = _ignore,
 ) -> LinkReport:
+    """`on_answer` gets each network as soon as it is ready. The report has them all."""
     limits = limits or CheckLimits()
     url = url.strip()
     if not is_web_address(url):
         return invalid_url()
     platform.binder.check_support()
     interfaces = await platform.network_source.list_interfaces()
+
+    async def check(interface: NetworkInterface) -> NetworkCheck:
+        found = await check_network(platform, interface, url, limits, on_retry)
+        on_answer(found)
+        return found
+
     async with asyncio.TaskGroup() as group:
-        tasks = [
-            group.create_task(check_network(platform, interface, url, limits, on_retry))
-            for interface in interfaces
-        ]
+        tasks = [group.create_task(check(interface)) for interface in interfaces]
         if limits.grace_seconds is not None:
             await _stop_waiting_after(limits.grace_seconds, tasks)
     return judge(

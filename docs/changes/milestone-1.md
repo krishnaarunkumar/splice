@@ -84,7 +84,7 @@ Everything is new, except where the table for `cli.py` says "Changed".
 | `DnsServerSource` (protocol) | New | `servers_for` | interface → addresses | `check_internet` |
 | `SocketBinder` (protocol) | New | `check_support`, `socket_factory` | name → factory | `open_session`, `run_networks` |
 | `Diagnoser` (protocol) | New | `explain` | interface → text or `None` | `check_internet` |
-| `Platform` (dataclass) | New | Holds one of each protocol | - | `linux_platform` |
+| `Platform` (dataclass) | New | Holds one of each protocol; also `landmarks` since milestone 6 | - | `linux_platform` |
 
 ### `commands_linux.py`
 | Name | New/changed | What it does | Input → output | Called by |
@@ -169,7 +169,7 @@ Everything is new, except where the table for `cli.py` says "Changed".
 | `_offline` | New | Makes an offline status | reason → `InternetStatus` | the functions below |
 | `classify_status` | New | Explains the HTTP status | number → `InternetStatus` | `request_check` |
 | `request_check` | New | Sends one check request | session, address → `InternetStatus` | `check_internet` |
-| `check_internet` | New | Checks one network; adds a diagnosis on failure | platform, interface, address → `InternetStatus` | `show_networks`, `_keep_checking` |
+| `check_internet` | New | Checks one network; adds a diagnosis on failure, and since milestone 6 a comparison with landmarks | platform, interface, address → `InternetStatus` | `show_networks`, `_keep_checking` |
 
 ### `watcher.py`
 | Name | New/changed | What it does | Input → output | Called by |

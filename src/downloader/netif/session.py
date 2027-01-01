@@ -9,6 +9,7 @@ import aiohttp
 from downloader.netif.cookies import EncryptedCookieJar
 from downloader.netif.resolver import InterfaceResolver
 from downloader.netif.source import SocketBinder
+from downloader.netif.stage import stage_tracing
 
 # No total limit, because a large download may take hours. DNS lookups are
 # limited by the resolver instead.
@@ -44,6 +45,7 @@ async def open_session(
                 sock_connect=DOWNLOAD_TIMEOUT.sock_connect,
                 sock_read=DOWNLOAD_TIMEOUT.sock_read,
             ),
+            trace_configs=[stage_tracing()],
             trust_env=False,
         ) as session:
             yield session

@@ -25,7 +25,12 @@ def lab() -> Path:
 @pytest.fixture
 async def control(lab: Path) -> AsyncIterator[Control]:
     """Ask the lab to change a network, and undo it after the test."""
-    opposite = {"unplug": "plug", "strict": "loose"}
+    opposite = {
+        "unplug": "plug",
+        "strict": "loose",
+        "cut": "repair",
+        "mute-dns": "repair",
+    }
     undo: list[tuple[str, str]] = []
 
     def send(action: str, name: str) -> None:

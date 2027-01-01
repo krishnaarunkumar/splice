@@ -25,6 +25,9 @@ export interface Network {
   ip: string | null;
   reachability: "checking" | "online" | "login page" | "offline" | null;
   reason: string | null;
+  /** How a new download would show it now. null: it is not connected. */
+  color: number | null;
+  pattern: number | null;
   limit: {
     daily_bytes: number | null;
     used_today: number;
@@ -153,6 +156,8 @@ export interface LinkReport {
   result: LinkResult;
   explanation: string;
   next_step: string;
+  /** Why only one network can be used. */
+  reason: string | null;
   warnings: string[];
   file: {
     name: string;
@@ -161,4 +166,12 @@ export interface LinkReport {
     last_modified: string | null;
   } | null;
   networks: NetworkCheck[];
+}
+
+/** One network has answered. It comes while the others are still asked. */
+export interface LinkAnswer {
+  type: "link_answer";
+  /** The name that the page gave to its check. */
+  watch: string;
+  network: NetworkCheck;
 }

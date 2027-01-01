@@ -278,24 +278,63 @@ Before this version, the ending without a chip had 25 frames a second at 1920x10
 ## The other screens
 They are made for reading and working. They have the same two fonts and the same rows, on the stone wall:
 dark bricks, warm light from the two lower corners, and the soft light of a coloured window at the top right.
-These colours mean nothing. There is no window, and nothing in the background moves.
+These colours mean nothing. There is no window, and nothing in the background moves. Only the link checker stands in
+the church instead.
 
 **Navigation.** Five words in one line at the top: Downloads, Link checker, Networks, History, Settings. The
 current one has a 3 px line in `--text` below it. On a narrow window the line can be scrolled. The current
 name is always in view.
 
-**Link checker.** A large box for the link, a smaller one for an optional checksum, and the button "Check link".
-The answer stands on the right, or below on a narrow window. It is a title in words, such as "Ready for several
-networks", then the explanation, the next step and the details of the file. Below them is one row for each
-network: name, size, and the outcome in words.
-- While it checks, the page names the connected networks and says so. It shows no percentage, because the API does
-  not give one.
+**Link checker.** On the left are a box for the link, a smaller one for an optional checksum, and the button
+"Check link". The boxes have round corners of 12 px, like the panes, and no handle. The answer stands directly
+below the button. It is a title in words, such as "Ready for several networks", then the explanation, the next
+step, the file and the button "Start download". Below them is one row for each network: a round mark in the
+colour of its lantern, name, size, and the outcome in words. The scene is on the right, or above the form on a
+narrow window. It is described [below](#the-scene-of-the-link-checker).
+- While it checks, each row says "Waiting for an answer" until the real answer of this network comes. There is no
+  percentage, because nobody knows one.
 - The button "Start download" appears only if the link works. It is then the main button. The page goes to
   Downloads, and this file has the window.
 - A mistake in a box stands below it: an empty or invalid link, several links, or a wrong checksum format.
 - SHA-256, SHA-512, SHA-1 and MD5 are recognised by their length, so their name is not needed.
 - A change of the link removes the old result. A look at Downloads does not. A logout clears everything.
 - If a file ends while this page is open, its ending waits until Downloads is seen.
+
+### The scene of the link checker
+The same church, with a small round window of 12 panes of plain dark glass and faint moonlight. One lantern hangs
+above it for each connected network, with its name. Its colour is the one that a new download would give it.
+
+| What happened | Lantern | Glass |
+| --- | --- | --- |
+| No link yet | Off | Dark |
+| A link is in the box | Glows softly | Dark |
+| No answer yet | Bright, and a thin beam searches the glass slowly | Dark |
+| This network can get the file | Its light passes, and lands on the floor | A spot in its colour |
+| This network cannot | Dim, and the beam stops at the edge | Dark |
+| Several networks, same file | The beams that can share it meet | One warm white light. Name and size stand in it on the floor |
+| Only one network works | - | All of it in this one colour |
+| Different files | The colours stay apart | A spot for each |
+| A web page, refused, missing, no answer | All dim | Dark, with the outline of a page, an iron grille, a broken pane, or mist |
+
+- The search only means "waiting". It has no end and no steps, and it stops when the real answer comes.
+- The words never wait for the light. The light needs about a second and always goes on from what is seen.
+- **Start download:** the small window grows in 1.6 s until it lies exactly on the big one, which then appears in
+  its place. The words come after 0.9 s. Every other way between the screens has no movement.
+- Reduced motion: every state is there at once, the beams stand still, and the big window replaces the small one.
+- The picture has no content of its own: everything in it is also in words on the left.
+- The quality levels and the limit of 30 without a graphics chip are the same as for the big window. When nothing
+  moves, nothing is drawn.
+
+Measured while three beams search, for 4 s each, in Firefox on the computer from above with an invisible screen:
+
+| Situation | High | Medium | Low |
+| --- | --- | --- | --- |
+| Graphics chip, 1366x768 | 59 | 59 | 60 |
+| Graphics chip, 1920x1080 | 60 | 60 | 60 |
+| No chip, limited to 30, 1366x768 | 30 | - | 30 |
+| No chip, limited to 30, 1920x1080 | 30 | - | 30 |
+
+Single frames took up to 0.08 s.
 
 **Networks.** One row for each network: an icon for its type, its name, the interface and the status in
 words. On the right is the amount used today and the limit, as "52 MB of 2 GB", with a thin line if there is
@@ -304,7 +343,7 @@ used here, because a colour belongs to a network only inside one download.
 
 **History.** One row for each file: name, size, date and the result in words. On the left is the file's
 window as a small still picture of 56 px, with these rules: full colour if verified, pale
-if not, and no picture if cancelled. This is the only art outside Downloads. A click on it shows the window
+if not, and no picture if cancelled. Beside the scene of the link checker, this is the only art outside Downloads. A click on it shows the window
 in the church again. "Clear history" asks first and says that the files are kept.
 
 **Settings.** One column of at most 640 px with fields and labels: folder, connections for each network,
@@ -330,10 +369,11 @@ Parts 1 to 6 are built. They are described in [api.md](api.md).
 5. `completed_at`, for the date in the history and the time that a download took.
 6. Progress inside a piece, at most four times a second, so that the pool shows a real level.
 
+7. The answer of each network of a link check when it comes. It is sent over the live connection.
+
 **Left out for now**
 
-7. The reason why a piece came back: unplugged, too slow, or an error. Today the page only knows that it did.
-8. Progress of a link check for each network. `POST /api/link-check` answers only when all are ready.
+8. The reason why a piece came back: unplugged, too slow, or an error. Today the page only knows that it did.
 
 Nothing else is missing for the five screens.
 

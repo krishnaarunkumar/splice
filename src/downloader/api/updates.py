@@ -200,6 +200,13 @@ class LiveUpdates:
             if not self._pages:
                 self._nobody.set()
 
+    def announce(self, kind: str, content: Json) -> None:
+        """Something that happens once, so it is in no snapshot and has no number."""
+        text = json.dumps({"type": kind, **content}, separators=(",", ":"))
+        for page in self._pages:
+            if not page.needs_snapshot:
+                page.put(text)
+
     async def run(self) -> None:
         while not self._ended:
             self._look_now.clear()

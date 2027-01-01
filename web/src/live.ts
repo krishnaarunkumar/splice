@@ -17,12 +17,13 @@ export const orders = new Orders({
 
 /** Also outside React, so that a look at Downloads does not lose the pasted link. */
 export const linkCheck = new LinkCheck({
-  check: (url) => ask("POST", "/api/link-check", { url }),
+  check: (url, watch) => ask("POST", "/api/link-check", { url, watch }),
   create: (url, checksum) => ask("POST", "/api/downloads", { url, checksum }),
 });
 
 export function startLive(): void {
   live.subscribe(orders.look);
+  live.onLinkAnswer = linkCheck.hear;
   live.subscribe(() => {
     // Somebody else may sit here now.
     if (live.getState().connection.kind === "logged_out") {

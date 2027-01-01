@@ -388,7 +388,7 @@ moves the usage and deletes the rest in one transaction.
   database file. `AUTOINCREMENT` makes sure that no ID is used twice.
 - **Usage is saved as differences,** every 3 seconds and with each piece. After a database
   error it is not saved again, because we cannot know if the last commit worked.
-- **Only silence is asked again:** timeouts, DNS failures and dropped connections. A 403,
+- **Only silence is asked again** (milestone 6 gives each cause its own outcome)**:** timeouts, DNS failures and dropped connections. A 403,
   404 or 503 is an answer. All tries of a network share 15 seconds, and connecting may
   take 5 of them. aiohttp repeats a dropped GET without telling us, so that is turned off
   for the link check.

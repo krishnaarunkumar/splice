@@ -35,6 +35,8 @@ def network_fields(view: NetworkView) -> Json:
         "ip": interface.ip if interface else None,
         "reachability": report.status.reachability if report else None,
         "reason": report.status.reason if report else None,
+        "color": view.seat.color if view.seat else None,
+        "pattern": view.seat.pattern if view.seat else None,
         "limit": {
             "daily_bytes": record.daily_limit,
             "used_today": view.used_today,
@@ -160,7 +162,7 @@ def changed_runs(
     return runs
 
 
-def _check_fields(check: NetworkCheck) -> Json:
+def check_fields(check: NetworkCheck) -> Json:
     reply = check.reply
     return {
         "name": check.interface_name,
@@ -199,7 +201,7 @@ def link_fields(report: LinkReport) -> Json:
             "content_type": file.content_type,
             "last_modified": file.last_modified,
         },
-        "networks": [_check_fields(check) for check in report.checks],
+        "networks": [check_fields(check) for check in report.checks],
     }
 
 

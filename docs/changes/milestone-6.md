@@ -2,8 +2,8 @@
 
 Parts 1 to 7 are built: what the API was missing for the design, serving the built page, the
 development page, the base of the dashboard with its live connection, the glass window while
-downloading, the endings with the buttons of a file, and the link checker. Part 7 changed no Python
-code: its page uses `POST /api/link-check` and `POST /api/downloads` as they were.
+downloading, the endings with the buttons of a file, and the link checker with its scene.
+The page of the link checker needed no Python code. Its scene needed two small additions.
 
 ## 1. Summary
 Every finished file is now read once more before it gets its final name, also without a checksum.
@@ -24,8 +24,14 @@ pause or a restart of the server does not change them.
 Between parts 2 and 3, an older bug was fixed: a kill in the last moment could leave an empty file with
 the right name, and the download became `test (1).bin`. Splice no longer creates an empty file.
 
+The server now sends the answer of each network during a link check, as soon as it comes. It also says which
+colour a new download would give each connected network, so the lanterns of the link checker have the right ones.
+
+A link check that gets no answer now says why: a dead network, a DNS problem, a server that is down or a slow
+server. Before, a silent DNS server was reported as "name was not found" or "No answer in time".
+
 ## 2. Files
-All are in `src/downloader/`. `api/static.py` and `api/add.py` are new, and the others were changed.
+All are in `src/downloader/`. `api/static.py`, `api/add.py`, `netif/stage.py`, `netif/landmarks.py` and `probe/cause.py` are new, and the others were changed.
 
 | File | Why |
 | --- | --- |
@@ -44,6 +50,13 @@ All are in `src/downloader/`. `api/static.py` and `api/add.py` are new, and the 
 | `store/migrations.py`, `store/models.py`, `store/networks.py` | Migration 5: the seat of each network in a download, and the colour that a network had last |
 | `engine/member.py`, `engine/downloader.py`, `engine/supervisor.py`, `engine/whole.py` | A network gets its seat when it joins, before its first piece |
 | `api/output.py`, `api/routes.py`, `api/updates.py` | Send the new fields |
+| `probe/checker.py`, `api/routes.py`, `api/updates.py`, `api/server.py` | Tell the open pages each answer of a link check |
+| `store/networks.py`, `api/networks.py`, `api/output.py` | Say which colour a new download would give a network |
+| `netif/stage.py`, `netif/session.py` | Remember how far a request got |
+| `netif/landmarks.py`, `netif/source.py`, `netif/platform_linux.py` | Test a network without DNS |
+| `netif/resolver.py` | Tells an unknown name from a DNS server that does not answer |
+| `netif/reachability.py` | `splice networks` and the dashboard say the same causes |
+| `probe/cause.py`, `probe/request.py`, `probe/models.py`, `probe/checker.py`, `probe/verdict.py` | Find the cause and say it |
 | `api/static.py` | Finds and loads the built dashboard |
 | `api/page.py`, `api/server.py` | Serve it. The short pages for strangers explain the login in steps and have a style |
 | `api/add.py`, `cli.py` | The command `splice add` |
@@ -52,7 +65,9 @@ All are in `src/downloader/`. `api/static.py` and `api/add.py` are new, and the 
 `Makefile` copies `web/dist` to `static/`, and builds a wheel and the binary with it. `.gitignore` leaves
 this copy out. `web/vite.config.ts` passes the API calls of the development page to the server.
 
-Tests: `test_fingerprint.py`, `test_piece_progress.py`, `test_static.py`, `test_dev_page.py`, `test_add_command.py`
+The lab (`scripts/lab/inside.sh`) can now cut a network (`cut`), silence its DNS (`mute-dns`) and undo both (`repair`).
+
+Tests: `test_cause.py`, `test_fingerprint.py`, `test_piece_progress.py`, `test_static.py`, `test_dev_page.py`, `test_add_command.py`
 and `test_kill_steps.py` (with its program `kill_steps.py`) are new. `Dashboard`, the page of the tests,
 moved from `test_live.py` to `api_fakes.py`. Documents: `api.md`, `design.md`, `README.md` and the older
 milestone files that named changed functions.
@@ -118,9 +133,13 @@ Removed: `remove_placeholder`.
 | `DownloadRecord` (dataclass) | Changed | New fields `sha256`, `checksum_result`, `completed_at` | - | `_record` |
 | `Seat` (dataclass) | New | `number` and `look` of a network in one download. `color` and `pattern` are made from `look` | - | `NetworkStore`, `Member` |
 | `_seats` | New | Reads the seats of a download | connection, ID → seats by network | `NetworkStore.seats`, `_give_seat` |
-| `choose_look` | New | The last look of the network if it is free. Otherwise the free colour that the fewest others had last, and then a pattern | wanted look, taken looks, looks of others → look | `_give_seat` |
+| `_last_looks` | New | The last look of every network | connection → looks by network | `_give_seat`, `expected_seats` |
+| `_next_seat` | New | The seat beside those that are taken | network, seats, last looks → `Seat` | `_give_seat`, `expected_seats` |
+| `_keeps` | New | Says if a network keeps this look for the next download | seat, wanted look → yes or no | `_give_seat`, `expected_seats` |
+| `choose_look` | New | The last look of the network if it is free. Otherwise the free colour that the fewest others had last, and then a pattern | wanted look, taken looks, looks of others → look | `_next_seat` |
 | `_give_seat` | New | Finds the seat of a network, or makes the next one | connection, ID, network → `Seat` | `NetworkStore.join` |
 | `NetworkStore.join` | New | Gives seats to several networks in one transaction, the longest known first | ID, networks → seats by network | `Members.join` |
+| `NetworkStore.expected_seats` | New | What `join` would give in a new download now. Changes nothing | networks → seats by network | `NetworkWatch.views` |
 | `NetworkStore.seats` | New | All seats of a download | ID → seats by network | `Members.restore` |
 | `_now` | New | The time in UTC as text | none → text | `add`, `complete` |
 | `DownloadStore.change_state` | Changed | Records `wrong` with that error, and clears the result with every other change | ID, state, error, code | as before |
@@ -134,6 +153,13 @@ Removed: `remove_placeholder`.
 | --- | --- | --- | --- | --- |
 | `download_fields` | Changed | Three new fields. `sha256` only if completed | `DownloadView` → JSON | as before |
 | `_progress_fields` | Changed | Also sends `recognised`, `number`, `color` and `pattern` for each network of a download | as before | as before |
+| `NetworkView` (dataclass) | Changed | New field `seat`, `None` if not connected | - | `NetworkWatch.views` |
+| `NetworkWatch.views` | Changed | Also asks for the expected seats | none → list of `NetworkView` | as before |
+| `network_fields` | Changed | Also sends `color` and `pattern` | `NetworkView` → JSON | as before |
+| `check_fields` | Changed, was `_check_fields` | One network of a link check | `NetworkCheck` → JSON | `link_fields`, `Routes.check_link` |
+| `Routes` | Changed | Also gets `announce`, which tells every open page | - | `open_server` |
+| `Routes.check_link` | Changed | With `watch`, its inner function `tell` announces each answer | request → reply | `POST /api/link-check` |
+| `LiveUpdates.announce` | New | Sends a message without a number to the pages that have their snapshot | kind, content | `Routes.check_link` |
 | `map_fields` | New | `piece_count`, `piece_size` and `fetching` | `PieceMap` → JSON | `Routes.show`, `LiveUpdates._show` |
 | `Routes.show`, `LiveUpdates._show` | Changed | Use `map_fields` | as before | as before |
 | `StaticFile`, `StaticFiles` (dataclasses) | New | One file with its type; the page and its files by name | - | `load_static`, `Pages` |
@@ -152,6 +178,34 @@ Removed: `remove_placeholder`.
 | `_logged_in` | New | A login of its own, which ends after the request | local → HTTP session | `add_download` |
 | `add_download` | New | Sends `POST /api/downloads` and explains a refusal | local, request → ID | `_add` |
 | `_add`, `run_add` | New | Print the ID; give the exit code | local, request → exit code | `run_add`; `main` |
+
+### `probe/checker.py`
+| Name | New or changed | What it does | Input → output | Called by |
+| --- | --- | --- | --- | --- |
+| `OnAnswer` (type) | New | A function that gets one `NetworkCheck` | - | `check_link` |
+| `check_link` | Changed | `on_answer` gets each network when it is ready, from the inner function `check` | as before, `on_answer` → `LinkReport` | as before |
+
+### `netif/` and `probe/`: the cause of no answer
+| Name | New or changed | What it does | Input → output | Called by |
+| --- | --- | --- | --- | --- |
+| `Stage` (enum), `Progress` (dataclass) | New | How far a request got: looking up, connecting, connected | - | `stage_tracing`, `Trace`, `check_internet` |
+| `_note` | New | Records a stage, if the request asked for it | context, stage | `stage_tracing` |
+| `stage_tracing` | New | Listens to the steps of aiohttp | none → `TraceConfig` | `open_session` |
+| `_accepts` | New | Says if one address accepts a connection | binder, name, address → yes or no | `reaches_internet` |
+| `reaches_internet` | New | Says if any landmark accepts a connection | platform, interface → yes, no or `None` | `find_cause`, `_compare_with_landmarks` |
+| `SocketAddress` (type), `Platform.landmarks` | New | The addresses to test with | - | `reaches_internet` |
+| `linux_platform` | Changed | Sets the landmarks | include virtual, landmarks → `Platform` | as before |
+| `NameNotFoundError` | New | A DNS server answered that there is no such name | - | raised by `InterfaceResolver.resolve` |
+| `_compare_with_landmarks` | New | Adds to the reason if the network itself works | platform, interface → text or `None` | `check_internet` |
+| `request_check`, `check_internet` | Changed | Say which step was too slow | as before, and a `Progress` | as before |
+| `Outcome` (enum) | Changed | New: `NOT_CONNECTED`, `NAME_NOT_FOUND`, `NO_INTERNET`. `TIMED_OUT` now means a slow server only | - | as before |
+| `Trace` (dataclass) | Changed | New field `progress` | - | as before |
+| `after_redirect` | New | Puts "The server redirected, but then" before a message | text → text | `failure`, `find_cause` |
+| `out_of_time` | New | The reply for a timeout, from the stage | trace → `Reply` | `_request`, `check_network` |
+| `_lookup_failed`, `_connection_failed` | New | The reply for these errors | trace, error → `Reply` | `_request` |
+| `find_cause` | New | Tests the network if the reply leaves the cause open | platform, interface, reply → `Reply` | `check_network` |
+| `check_network` | Changed | Finds the cause after the last try | as before | as before |
+| `_no_answer` | New | One text if all networks have the same problem | outcomes → explanation, next step | `_no_file` |
 
 ### `cli.py`
 | Name | New or changed | What it does | Input → output | Called by |
@@ -174,6 +228,9 @@ Removed: `remove_placeholder`.
   refuses the address of Vite.
 - `test_add_command.py`: the server downloads what the command sends, its login stops working at once and the
   page stays logged in, refusals are explained, and a missing server.
+- `test_live.py`: one network answers, and its message comes while the other one still waits. Without `watch`
+  nothing is sent.
+- `test_store.py` and `test_api.py`: the expected colours are exactly those that the next download gives.
 - New cases in `test_api.py`, `test_pieces.py`, `test_store.py`, `test_resume.py`, `test_storage.py` and
   `test_get_command.py`.
 
@@ -209,6 +266,12 @@ Removed: `remove_placeholder`.
 3. Only then the network asks for pieces. If it is unplugged now, its member stays, as `disconnected`.
 4. After a pause or a restart, `restore_members` loads the usage and `Members.restore` adds the seats.
 
+**The answers of a link check**
+1. The page makes up a `watch` and sends it with the link to `Routes.check_link`.
+2. `check_link` in `probe/checker.py` asks every network in a task of its own. Each calls `on_answer` when it is ready.
+3. `tell` gives the answer to `LiveUpdates.announce`, and every open page gets a `link_answer`.
+4. The reply comes when all are ready, or after the time limit. It counts, also if a message was lost.
+
 **The page**
 1. `make build` runs Vite, copies its files into the package and then builds the wheel and the binary.
 2. `open_server` calls `load_static` with `built_folder` in a worker thread, before anything else starts.
@@ -227,8 +290,25 @@ Removed: `remove_placeholder`.
    treats it like the page.
 3. When the request is over, `LoginStore.log_out` makes the cookie invalid, also after an error.
 
+The cause of no answer:
+1. `check_network` asks up to three times. During each try, `stage_tracing` records the stage in the `Trace`.
+2. A timeout goes to `out_of_time`: looking up is a DNS problem, connecting is no connection, and connected is a slow server.
+3. For the first two, `find_cause` calls `reaches_internet`. If no landmark answers, the network is dead, and the
+   `Diagnoser` may add the reason.
+4. `_no_file` calls `_no_answer` for the text above all networks.
+
 ## 5. Decisions
+- **The network is tested with addresses made of numbers.** A dead network also gives no DNS answer, so only a test
+  without DNS can tell the two apart. Splice connects to two companies, in case one is blocked, and sends nothing.
+- **This test runs only after the last try,** and takes at most 3 seconds more. A working network never needs it.
+- **A refusal by a landmark counts as no answer.** They never refuse, so it comes from a router on the way.
+- **A later try that got further decides.** If DNS works again but the server is slow, the server is the problem now.
 - **The server chooses the colours, not the page.** Only so every page shows the same, also after a restart.
+- **An answer of a link check has no `seq` and is in no snapshot.** It happens once, and the reply has it anyway. So
+  the numbered changes stay as simple as they were.
+- **The page chooses `watch`.** So it knows its own check before the first answer comes, and needs no second request.
+- **The expected colours use the same functions as `join`.** So the two cannot give different answers. They are a
+  forecast: another download that starts first can change them.
 - **One number, `look`, for colour and pattern.** So the database can make sure that no two networks of one
   download look the same.
 - **A network that was asked for the link has joined,** even if the server refused it. Its row would otherwise
@@ -273,6 +353,7 @@ Removed: `remove_placeholder`.
 - **Splice deletes no empty files any more,** not with cancel and not with a restart.
 
 ### Known limits
+- A network that blocks both landmarks looks dead if the DNS lookup or the connection also fails.
 - Empty files that the old bug left are still there. Splice does not touch them, because they could belong to
   the user.
 - On FAT and exFAT drives the inode can change when they are connected again. If Splice is killed between the

@@ -169,7 +169,7 @@ async def open_server(
                     access = Access(port, store.logins)
                     app = _build_app(
                         access,
-                        Routes(platform, store, manager, networks),
+                        Routes(platform, store, manager, networks, updates.announce),
                         Pages(access, live, files),
                         updates,
                     )

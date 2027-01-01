@@ -176,6 +176,36 @@ async def test_link_check_uses_every_network(lab: Path) -> None:
     ] * len(NAMES)
 
 
+async def test_dead_network_dns_problem_and_working_network_are_told_apart(
+    lab: Path, control: Control
+) -> None:
+    await control("cut", "fast")
+    await control("mute-dns", "medium")
+    platform = linux_platform(include_virtual=True, landmarks=[("203.0.113.10", 80)])
+    limits = CheckLimits(connect_seconds=3, tries=2)
+    report = await check_link(platform, LINK, limits=limits)
+    assert [check.reply.outcome for check in report.checks] == [
+        Outcome.NO_INTERNET,
+        Outcome.DNS_FAILED,
+        Outcome.RANGES,
+    ]
+    # Nobody has this address, so only the server is the problem on "slow".
+    report = await check_link(platform, "http://203.0.113.99/f", limits=limits)
+    assert [check.reply.outcome for check in report.checks] == [
+        Outcome.NO_INTERNET,
+        Outcome.NOT_CONNECTED,
+        Outcome.NOT_CONNECTED,
+    ]
+    found = await interfaces()
+    dead = await check_internet(platform, found["fast"], CHECK_URL)
+    no_dns = await check_internet(platform, found["medium"], CHECK_URL)
+    assert dead.reason is not None
+    assert "Nothing else on the internet answers" in dead.reason
+    assert no_dns.reason is not None
+    assert "DNS lookup failed" in no_dns.reason
+    assert "The network itself works" in no_dns.reason
+
+
 Start = Callable[..., Awaitable[Download]]
 
 

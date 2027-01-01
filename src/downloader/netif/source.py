@@ -11,6 +11,9 @@ from aiohttp import SocketFactoryType
 
 from downloader.netif.models import NetworkInterface
 
+# An IPv4 address and a port.
+type SocketAddress = tuple[str, int]
+
 
 class SystemCommandError(Exception):
     """A system tool is missing, failed or gave output we cannot read."""
@@ -46,3 +49,5 @@ class Platform:
     dns_source: DnsServerSource
     binder: SocketBinder
     diagnoser: Diagnoser
+    # Addresses that always accept a connection if the internet works.
+    landmarks: Sequence[SocketAddress] = ()

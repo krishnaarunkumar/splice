@@ -35,19 +35,18 @@ export function checkText({ usable, ranges, message, tries }: NetworkCheck): str
   return !usable && tries > 1 ? `${text} Tried ${tries} times.` : text;
 }
 
-/** Name and value. What the server did not tell is left out, except for the size. */
-export function fileDetails(file: NonNullable<LinkReport["file"]>): [string, string][] {
+/** In one line. What the server did not tell is left out, except for the size. */
+export function fileText(file: NonNullable<LinkReport["file"]>): string {
   const { size, content_type, last_modified } = file;
   const changed = last_modified === null ? NaN : Date.parse(last_modified);
-  const details: [string, string][] = [
-    ["Size", size === null ? "The server does not say" : sizeText(size)],
-  ];
-  if (content_type) {
-    details.push(["Type", content_type]);
-  }
-  if (!Number.isNaN(changed)) {
-    const day = { day: "numeric", month: "long", year: "numeric" } as const;
-    details.push(["Last changed", new Date(changed).toLocaleDateString("en-GB", day)]);
-  }
-  return details;
+  const day = { day: "numeric", month: "long", year: "numeric" } as const;
+  return [
+    size === null ? "Size unknown" : sizeText(size),
+    content_type,
+    Number.isNaN(changed)
+      ? null
+      : `last changed ${new Date(changed).toLocaleDateString("en-GB", day)}`,
+  ]
+    .filter(Boolean)
+    .join(", ");
 }

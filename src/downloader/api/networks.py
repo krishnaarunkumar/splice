@@ -7,7 +7,7 @@ from downloader.netif.models import NetworkInterface, NetworkReport
 from downloader.netif.source import Platform
 from downloader.netif.watcher import NetworkMonitor
 from downloader.store.downloads import DownloadStore
-from downloader.store.models import NetworkRecord
+from downloader.store.models import NetworkRecord, Seat
 
 
 @dataclass(frozen=True, slots=True)
@@ -16,6 +16,8 @@ class NetworkView:
     # None if it is not connected now.
     report: NetworkReport | None
     used_today: int
+    # How a new download would show it now. None if it is not connected.
+    seat: Seat | None
 
 
 class NetworkWatch:
@@ -45,12 +47,13 @@ class NetworkWatch:
         records = await self._store.networks.all()
         # The local date, because data limits follow the user's calendar.
         used = await self._store.used_on(datetime.now().astimezone().date())
+        seats = await self._store.networks.expected_seats(numbers)
         connected: list[tuple[int, NetworkReport | None]] = list(
             zip(numbers, reports, strict=True)
         )
         others = [(number, None) for number in records if number not in numbers]
         return [
-            NetworkView(records[number], report, used.get(number, 0))
+            NetworkView(records[number], report, used.get(number, 0), seats.get(number))
             for number, report in connected + others
         ]
 

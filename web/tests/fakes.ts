@@ -18,6 +18,8 @@ export function network(id: number, fields: Partial<Network> = {}): Network {
     ip: "192.168.1.5",
     reachability: "online",
     reason: null,
+    color: id - 1,
+    pattern: 0,
     limit: { daily_bytes: null, used_today: 0, enforced: false },
     ...fields,
   };

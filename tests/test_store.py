@@ -449,6 +449,18 @@ async def test_more_networks_than_colours(store: DownloadStore, tmp_path: Path) 
     assert [pattern for _, pattern in looks] == [0] * COLORS + [1] * COLORS + [2]
 
 
+@pytest.mark.parametrize("before", [None, 3])
+async def test_expected_seats_are_the_ones_that_a_download_gives(
+    store: DownloadStore, database: Database, tmp_path: Path, before: int | None
+) -> None:
+    networks = await many_networks(store, COLORS + 2)
+    await database.run(lambda c: c.execute("UPDATE networks SET look = ?", (before,)))
+    expected = await store.networks.expected_seats(networks)
+    assert await store.networks.expected_seats(networks) == expected
+    number = (await store.add(DownloadRequest(URL, tmp_path))).id
+    assert await store.networks.join(number, networks) == expected
+
+
 def test_choosing_a_look() -> None:
     assert choose_look(4, {0, 1}, {}) == 4
     # Taken, so it gets the free colour that the fewest others want.

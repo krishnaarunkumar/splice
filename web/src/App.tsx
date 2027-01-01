@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 
 import type { LiveState } from "./api/live.ts";
 import type { Download } from "./api/types.ts";
@@ -11,6 +11,7 @@ import { goTo, useScreen } from "./screen.ts";
 import { Downloads } from "./screens/Downloads.tsx";
 import { LinkChecker } from "./screens/LinkChecker.tsx";
 import { Working } from "./screens/Working.tsx";
+import { lanternsOf } from "./shownLanterns.ts";
 import { useShown } from "./shown.ts";
 import { networksOf } from "./shownGlass.ts";
 import { isBusy } from "./words.ts";
@@ -18,6 +19,7 @@ import { isBusy } from "./words.ts";
 /** The picture of the window is beside the text, or above it if the page is narrow. */
 const TEXT_PLACE: Record<Mode, string> = {
   calm: "pb-13",
+  checker: "pb-13 pt-[262px] wide:w-[42%] wide:pt-0 wide:pr-0",
   quiet: "pb-13 pt-[334px] wide:w-[38%] wide:pt-0 wide:pr-0",
   working: "",
   finished: "",
@@ -29,11 +31,13 @@ export function App() {
   const [workshop, setWorkshop] = useState<Workshop | null>(null);
   const isChecker = useScreen() === "link-checker";
   const { shown, show, leave } = useShown(state, !isChecker);
-  useOpenStarted(state, show);
+  const check = useLinkCheck();
+  const lanterns = useMemo(() => lanternsOf(check, state.networks), [check, state.networks]);
+  const opened = useOpenStarted(state, show);
   const { kind } = state.connection;
   const isLive = kind === "live";
   const isIn = kind !== "logged_out";
-  const mode: Mode = !state.known || !isIn || isChecker ? "calm" : modeOf(shown);
+  const mode: Mode = !state.known || !isIn ? "calm" : isChecker ? "checker" : modeOf(shown);
   const map = shown ? live.model.maps.get(shown.id) : undefined;
   const ofFile = shown && networksOf(shown, map, state.networks);
   const networks =
@@ -46,7 +50,14 @@ export function App() {
   );
   return (
     <>
-      <Room mode={mode} size={size} networks={networks} onReady={setWorkshop} />
+      <Room
+        mode={mode}
+        size={size}
+        networks={networks}
+        lanterns={lanterns}
+        grows={shown !== null && shown.id === opened}
+        onReady={setWorkshop}
+      />
       <Header
         connection={state.connection}
         screen={isChecker ? "link-checker" : "downloads"}
@@ -57,10 +68,10 @@ export function App() {
         {isIn && kind === "connecting" && !state.known && <Connecting />}
         {isIn && (isChecker || !shown) && notice}
         {isIn && isChecker && state.known && (
-          <LinkChecker networks={state.networks} isLive={isLive} />
+          <LinkChecker lanterns={lanterns.lanterns} isLive={isLive} />
         )}
         {mode === "quiet" && <Downloads state={state} isLive={isLive} onShow={show} />}
-        {mode !== "calm" && shown && ofFile && (
+        {(mode === "working" || mode === "finished") && shown && ofFile && (
           <Working
             key={shown.id}
             download={shown}
@@ -87,15 +98,20 @@ export function App() {
 /** The live updates are at most a quarter of a second behind the answer. */
 const LISTED_WITHIN = 3000;
 
-/** Puts a download that was just started into the window, as soon as the page knows it. */
-function useOpenStarted(state: LiveState, show: (download: Download) => void): void {
+/**
+ * Puts a download that was just started into the window, as soon as the page knows it.
+ * Gives the last one, because the small window grows into its window.
+ */
+function useOpenStarted(state: LiveState, show: (download: Download) => void): number | null {
   const { started } = useLinkCheck();
+  const [opened, setOpened] = useState<number | null>(null);
   const found = [...state.downloads, ...state.completed].find(
     (item) => item.id === started,
   );
   useEffect(() => {
     if (found) {
       show(found);
+      setOpened(found.id);
       openDownloads();
     }
   }, [found]);
@@ -106,6 +122,7 @@ function useOpenStarted(state: LiveState, show: (download: Download) => void): v
       return () => clearTimeout(timer);
     }
   }, [started]);
+  return opened;
 }
 
 function openDownloads(): void {

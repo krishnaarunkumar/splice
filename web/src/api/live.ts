@@ -1,6 +1,6 @@
 import { ApiError, ask } from "./client.ts";
 import { LiveModel, type ModelState } from "./model.ts";
-import type { Download, LiveMessage } from "./types.ts";
+import type { Download, LinkAnswer, LiveMessage } from "./types.ts";
 
 /** How the page is connected to Splice. */
 export type Connection =
@@ -53,6 +53,8 @@ export class LiveConnection {
   /** Left the list while the connection was broken, and nobody knows yet why. */
   private readonly missing = new Set<number>();
   private stopWaiting: () => void = () => {};
+  /** These belong to no download, so the model does not know them. */
+  onLinkAnswer: (answer: LinkAnswer) => void = () => {};
 
   constructor(around: Surroundings = browser) {
     this.around = around;
@@ -80,7 +82,12 @@ export class LiveConnection {
         hasSpoken = true;
         this.stopWaiting();
       }
-      this.receive(JSON.parse(data as string) as LiveMessage);
+      const message = JSON.parse(data as string) as LiveMessage | LinkAnswer;
+      if (message.type === "link_answer") {
+        this.onLinkAnswer(message);
+      } else {
+        this.receive(message);
+      }
     };
     socket.onclose = ({ code }) => {
       this.hangUp();

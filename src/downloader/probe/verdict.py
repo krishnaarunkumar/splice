@@ -64,6 +64,32 @@ _NO_FILE: dict[LinkResult, tuple[str, str]] = {
 }
 
 
+# When no network got an answer, and all for the same reason.
+_NO_ANSWER: dict[Outcome, tuple[str, str]] = {
+    Outcome.NO_INTERNET: (
+        "No connected network reaches the internet right now.",
+        "Check the Wi-Fi, cable or phone, or restart the router. Then check again.",
+    ),
+    Outcome.DNS_FAILED: (
+        "The DNS lookup failed, so the address of the server is not known.",
+        "Wait a minute and check again. If it stays like this, restart the router or "
+        "set another DNS server for the network.",
+    ),
+    Outcome.NAME_NOT_FOUND: (
+        "No server with the name in this link was found.",
+        "Check the link for typing mistakes, or get a new one.",
+    ),
+    Outcome.NOT_CONNECTED: (
+        "No connection to the server was possible. It may be down.",
+        "Check again later, or find another link to the same file.",
+    ),
+    Outcome.TIMED_OUT: (
+        "The server was reached, but is too slow to answer.",
+        "Wait a while and check again, or find another link to the same file.",
+    ),
+}
+
+
 def downgrade_warning(*, has_checksum: bool) -> str:
     text = (
         "This https link redirects to http, which is not encrypted. Others on the way "
@@ -191,13 +217,25 @@ def _no_file(url: str, checks: Sequence[NetworkCheck]) -> LinkReport:
         else:
             next_step = "Check that the link is right, or get a new one."
     elif checks:
-        explanation = "No network got an answer from the server."
-        next_step = "Test your networks, and check the link."
+        explanation, next_step = _no_answer(outcomes)
     else:
         explanation = "No network is connected."
         next_step = "Connect a network, then check again."
     return LinkReport(
         LinkResult.UNREACHABLE, explanation, next_step, url, tuple(checks)
+    )
+
+
+def _no_answer(outcomes: set[Outcome]) -> tuple[str, str]:
+    # A dead network says nothing about the link, so the others decide.
+    causes = outcomes - {Outcome.NO_INTERNET} or outcomes
+    if len(causes) == 1:
+        (cause,) = causes
+        if cause in _NO_ANSWER:
+            return _NO_ANSWER[cause]
+    return (
+        "No network got an answer from the server.",
+        "See the reason for each network, and check the link.",
     )
 
 

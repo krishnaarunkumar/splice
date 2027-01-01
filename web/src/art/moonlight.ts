@@ -147,10 +147,10 @@ const BEAM_SCALE = 3;
 const BEAM_STRENGTH = 5;
 
 /** The glass as a small picture. Everything between the panes stays dark. */
-function paintLightPicture(): HTMLCanvasElement {
+function paintLightPicture(count: number): HTMLCanvasElement {
   const g = newSheet(LIGHT_SIDE, LIGHT_SIDE);
   g.filter = "blur(2px)";
-  const panes = layPanes(EMPTY_PANES);
+  const panes = layPanes(count);
   const sharp = newSheet(LIGHT_SIDE, LIGHT_SIDE);
   sharp.scale(LIGHT_SIDE / 2, LIGHT_SIDE / 2);
   sharp.translate(1, 1);
@@ -160,8 +160,13 @@ function paintLightPicture(): HTMLCanvasElement {
 }
 
 /** What the moon throws through the window: through the air and onto the floor. */
-export function paintMoonbeams(g: Brush, size: Size, place: WindowPlace): void {
-  const light = paintLightPicture();
+export function paintMoonbeams(
+  g: Brush,
+  size: Size,
+  place: WindowPlace,
+  panes = EMPTY_PANES,
+): void {
+  const light = paintLightPicture(panes);
   g.save();
   // Not over the window itself, because it would look dusty.
   const outside = new Path2D();

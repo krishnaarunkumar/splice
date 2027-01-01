@@ -45,8 +45,13 @@ class Outcome(StrEnum):
     BAD_REDIRECT = "bad redirect"
     BAD_CERTIFICATE = "certificate refused"
     INVALID_REPLY = "invalid reply"
+    # Connected, but no reply came: a slow server.
     TIMED_OUT = "timed out"
+    NOT_CONNECTED = "no connection to the server"
     DNS_FAILED = "DNS lookup failed"
+    # The DNS servers work, but know no such name.
+    NAME_NOT_FOUND = "name not found"
+    NO_INTERNET = "no internet"
     CONNECTION_FAILED = "connection failed"
 
 
@@ -91,7 +96,8 @@ class Reply:
 class CheckLimits:
     """How long to ask for a link, and how often."""
 
-    # For one network: every try, wait and redirect together.
+    # For one network: every try, wait and redirect together. If nothing could be
+    # reached, a test of the network itself follows, which takes a few seconds.
     total_seconds: float = 15.0
     # DNS, TCP and TLS of one connection. A stuck one is soon tried again, but a
     # connected server that is slow to answer may use all the time that is left.

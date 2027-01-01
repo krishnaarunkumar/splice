@@ -18,6 +18,7 @@ import type { Point } from "../art/tools.ts";
 import type { Workshop } from "../art/workshop.ts";
 import { DownloadRow, ProgressLine } from "../parts/DownloadRow.tsx";
 import { FileButtons } from "../parts/FileButtons.tsx";
+import { useReducedMotion } from "../parts/useReducedMotion.ts";
 import { Seal } from "../parts/Seal.tsx";
 import { useOrders } from "../live.ts";
 import { glassOf, glassText, type Joined, percentsOf } from "../shownGlass.ts";
@@ -468,15 +469,4 @@ function useHeight(part: RefObject<HTMLElement | null>): number {
     }
   }, [part]);
   return height;
-}
-
-function useReducedMotion(): boolean {
-  const [query] = useState(() => matchMedia("(prefers-reduced-motion: reduce)"));
-  const [isOn, setIsOn] = useState(query.matches);
-  useEffect(() => {
-    const change = () => setIsOn(query.matches);
-    query.addEventListener("change", change);
-    return () => query.removeEventListener("change", change);
-  }, [query]);
-  return isOn;
 }

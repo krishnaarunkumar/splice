@@ -1,6 +1,7 @@
 """The REST endpoints. They check the input, call the engine and show the result."""
 
 import asyncio
+from collections.abc import Callable
 from dataclasses import replace
 from http import HTTPStatus
 
@@ -10,6 +11,8 @@ from downloader.api.errors import invalid
 from downloader.api.input import LARGEST_NUMBER, Fields, query_number, read_fields
 from downloader.api.networks import NetworkWatch
 from downloader.api.output import (
+    Json,
+    check_fields,
     download_fields,
     link_fields,
     map_fields,
@@ -22,11 +25,13 @@ from downloader.engine.models import DownloadRequest
 from downloader.engine.resume import ResumeOptions
 from downloader.netif.source import Platform
 from downloader.probe.checker import check_link
+from downloader.probe.models import NetworkCheck
 from downloader.store.downloads import DownloadStore
 from downloader.store.settings import MOST_RUNNING
 
 _MOST_HISTORY = 200
 _HISTORY = 50
+_LONGEST_WATCH = 64
 
 
 def _id(request: web.Request) -> int:
@@ -58,11 +63,14 @@ class Routes:
         store: DownloadStore,
         manager: DownloadManager,
         networks: NetworkWatch,
+        # Tells every open page at once: the kind of the message, and its content.
+        announce: Callable[[str, Json], None],
     ) -> None:
         self._platform = platform
         self._store = store
         self._manager = manager
         self._networks = networks
+        self._announce = announce
         # Two changes at once must not undo each other.
         self._settings_lock = asyncio.Lock()
 
@@ -111,8 +119,16 @@ class Routes:
         return web.json_response(network_fields(changed))
 
     async def check_link(self, request: web.Request) -> web.Response:
-        url = (await read_fields(request, "url")).any_url()
-        report = await check_link(self._platform, url)
+        fields = await read_fields(request, "url", "watch")
+        # The page chose it, so that it knows its own check among those of others.
+        watch = fields.text("watch", _LONGEST_WATCH) if "watch" in fields else None
+
+        def tell(check: NetworkCheck) -> None:
+            if watch is not None:
+                content = {"watch": watch, "network": check_fields(check)}
+                self._announce("link_answer", content)
+
+        report = await check_link(self._platform, fields.any_url(), on_answer=tell)
         return web.json_response(link_fields(report))
 
     # --- downloads ----------------------------------------------------------------

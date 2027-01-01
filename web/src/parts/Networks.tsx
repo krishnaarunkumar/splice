@@ -10,6 +10,7 @@ import type { ReactNode } from "react";
 
 import type { Network, NetworkCheck, NetworkType } from "../api/types.ts";
 import { checkText } from "../linkWords.ts";
+import type { Lantern } from "../shownLanterns.ts";
 import { asSentence, networkText, sizeText } from "../words.ts";
 
 const ICONS: Record<NetworkType, LucideIcon> = {
@@ -50,20 +51,42 @@ export function NetworkList({ networks }: { networks: readonly Network[] }) {
   );
 }
 
-/** What each network found out about a link. */
-export function CheckList({ checks }: { checks: readonly NetworkCheck[] }) {
+interface ChecksProps {
+  /** With the colour of their lanterns. */
+  lanterns: readonly Lantern[];
+  answers: readonly NetworkCheck[];
+}
+
+/** What each network found out about a link, or that it has not answered yet. */
+export function CheckList({ lanterns, answers }: ChecksProps) {
   return (
     <ul>
-      {checks.map((check) => (
-        <Row
-          key={check.name}
-          network={check}
-          right={check.size === null ? "" : sizeText(check.size)}
-          needsCare={false}
-        >
-          <span className={check.usable ? "" : "text-warn"}>{checkText(check)}</span>
-        </Row>
-      ))}
+      {lanterns.map(({ name, label, dye }) => {
+        const check = answers.find((item) => item.name === name);
+        const isBad = check !== undefined && !check.usable;
+        return (
+          <li key={name} className="border-t border-line py-2">
+            <div className="flex items-center gap-3">
+              {/* React sets this from code, which the rules of the page allow. */}
+              <span
+                aria-hidden
+                className="size-4 shrink-0 rounded-full border-2 border-lead"
+                style={{ background: dye.main }}
+              />
+              <p className="min-w-0 flex-1 truncate font-semibold" title={label}>
+                {label}
+                {label !== name && <span className="text-soft"> {name}</span>}
+              </p>
+              <p className="shrink-0 font-semibold tabular-nums">
+                {typeof check?.size === "number" && sizeText(check.size)}
+              </p>
+            </div>
+            <p className={`pl-7 text-pretty ${isBad ? "text-warn" : "text-soft"}`}>
+              {check ? checkText(check) : "Waiting for an answer."}
+            </p>
+          </li>
+        );
+      })}
     </ul>
   );
 }

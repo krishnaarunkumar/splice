@@ -5,7 +5,7 @@ import { ApiError, UnreachableError } from "../src/api/client.ts";
 import { LinkCheck, type LinkSurroundings } from "../src/api/linkCheck.ts";
 import type { LinkReport, NetworkCheck } from "../src/api/types.ts";
 import { readChecksum } from "../src/checksum.ts";
-import { canStart, checkText, fileDetails, reportTitle } from "../src/linkWords.ts";
+import { canStart, checkText, fileText, reportTitle } from "../src/linkWords.ts";
 import { screenOf } from "../src/screen.ts";
 import { settled } from "./fakes.ts";
 
@@ -16,6 +16,7 @@ function report(fields: Partial<LinkReport> = {}): LinkReport {
     result: "ready_multi",
     explanation: "It works.",
     next_step: "Download it.",
+    reason: null,
     warnings: [],
     file: { name: "a.iso", size: 2048, content_type: null, last_modified: null },
     networks: [],
@@ -29,7 +30,10 @@ class FakeServer implements LinkSurroundings {
   readonly created: unknown[] = [];
   private readonly replies: ((answer: unknown) => void)[] = [];
 
-  check(url: string): Promise<LinkReport> {
+  watch = "";
+
+  check(url: string, watch: string): Promise<LinkReport> {
+    this.watch = watch;
     this.checked.push(url);
     return this.wait<LinkReport>();
   }
@@ -235,18 +239,26 @@ test("a network says what it found in simple words", () => {
 
 test("the details leave out what the server did not say", () => {
   const file = { name: "a", size: null, content_type: null, last_modified: "nonsense" };
-  assert.deepEqual(fileDetails(file), [["Size", "The server does not say"]]);
-  const known = {
-    name: "a",
-    size: 2048,
-    content_type: "text/plain",
-    last_modified: "Fri, 01 Jan 2027 12:00:00 GMT",
-  };
-  assert.deepEqual(fileDetails(known), [
-    ["Size", "2.0 KB"],
-    ["Type", "text/plain"],
-    ["Last changed", "1 January 2027"],
-  ]);
+  assert.equal(fileText(file), "Size unknown");
+  const last_modified = "Fri, 01 Jan 2027 12:00:00 GMT";
+  const known = { name: "a", size: 2048, content_type: "text/plain", last_modified };
+  assert.equal(fileText(known), "2.0 KB, text/plain, last changed 1 January 2027");
+});
+
+test("an answer counts as soon as it comes, but only for this check", async () => {
+  const { server, page } = pasted();
+  void page.check();
+  const network = { name: "net1", usable: true } as NetworkCheck;
+  page.hear({ type: "link_answer", watch: "another page", network });
+  assert.deepEqual(page.getState().answers, []);
+  page.hear({ type: "link_answer", watch: server.watch, network });
+  assert.deepEqual(page.getState().answers, [network]);
+  await server.answer(report({ networks: [network] }));
+  // It can also come late. The report has it already.
+  page.hear({ type: "link_answer", watch: server.watch, network });
+  assert.deepEqual(page.getState().answers, [network]);
+  void page.check();
+  assert.deepEqual(page.getState().answers, []);
 });
 
 test("the address says which screen is open", () => {

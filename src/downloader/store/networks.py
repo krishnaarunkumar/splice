@@ -45,27 +45,41 @@ def choose_look(
     return next(look for look in count(COLORS) if look not in taken)
 
 
+def _last_looks(connection: sqlite3.Connection) -> dict[int, int | None]:
+    rows = connection.execute("SELECT id, look FROM networks")
+    return {row["id"]: row["look"] for row in rows}
+
+
+def _next_seat(
+    network: int, seats: Mapping[int, Seat], last: Mapping[int, int | None]
+) -> Seat:
+    """The seat beside those that are taken. `last` is the last look of each network."""
+    others = Counter(
+        look for other, look in last.items() if other != network and look is not None
+    )
+    look = choose_look(last[network], {seat.look for seat in seats.values()}, others)
+    return Seat(len(seats) + 1, look)
+
+
+def _keeps(seat: Seat, wanted: int | None) -> bool:
+    """One that only got a pattern, because all colours were taken, keeps its own."""
+    return wanted is None or seat.pattern == 0
+
+
 def _give_seat(connection: sqlite3.Connection, download_id: int, network: int) -> Seat:
     seats = _seats(connection, download_id)
     if network in seats:
         return seats[network]
-    last = {
-        row["id"]: row["look"]
-        for row in connection.execute("SELECT id, look FROM networks")
-    }
-    wanted = last[network]
-    others = Counter(
-        look for other, look in last.items() if other != network and look is not None
-    )
-    look = choose_look(wanted, {seat.look for seat in seats.values()}, others)
-    seat = Seat(len(seats) + 1, look)
+    last = _last_looks(connection)
+    seat = _next_seat(network, seats, last)
     connection.execute(
         "INSERT INTO seats (download_id, network_id, number, look) VALUES (?, ?, ?, ?)",
         (download_id, network, seat.number, seat.look),
     )
-    # A network that only got a pattern because all colours were taken keeps its own.
-    if wanted is None or seat.pattern == 0:
-        connection.execute("UPDATE networks SET look = ? WHERE id = ?", (look, network))
+    if _keeps(seat, last[network]):
+        connection.execute(
+            "UPDATE networks SET look = ? WHERE id = ?", (seat.look, network)
+        )
     return seat
 
 
@@ -123,6 +137,22 @@ class NetworkStore:
     async def seats(self, download_id: int) -> dict[int, Seat]:
         """By the number of the network, in the order in which they joined."""
         return await self._database.run(lambda c: _seats(c, download_id))
+
+    async def expected_seats(self, networks: Iterable[int]) -> dict[int, Seat]:
+        """What join() would give them in a new download now. Changes nothing."""
+        wanted = sorted(set(networks))
+
+        def work(connection: sqlite3.Connection) -> dict[int, Seat]:
+            last = _last_looks(connection)
+            seats: dict[int, Seat] = {}
+            for network in wanted:
+                seat = _next_seat(network, seats, last)
+                if _keeps(seat, last[network]):
+                    last[network] = seat.look
+                seats[network] = seat
+            return seats
+
+        return await self._database.run(work)
 
     async def set_daily_limit(self, network_id: int, limit: int | None) -> None:
         """None means no limit."""

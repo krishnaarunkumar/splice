@@ -97,8 +97,8 @@ async def test_failed_or_stuck_connection_is_tried_again(
         assert check.reply.outcome is Outcome.RANGES
         assert check.tries == lookups == failures + 1
     else:
-        expected = Outcome.TIMED_OUT if hangs else Outcome.DNS_FAILED
-        assert check.reply.outcome is expected
+        assert check.reply.outcome is Outcome.DNS_FAILED
+        assert ("no answer in time" in check.reply.message) is hangs
         assert check.tries == lookups == 3
 
 

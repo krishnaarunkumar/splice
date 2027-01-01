@@ -71,6 +71,18 @@ unplug() { ip -n client link delete "$1"; }
 
 set_rp_filter() { in_ns client sysctl -qw "net.ipv4.conf.$1.rp_filter=$2"; }
 
+# The network stays connected, but its router drops what the rule matches.
+break_router() {
+    local name=$1
+    shift
+    in_ns "router-$name" nft add table ip broken
+    in_ns "router-$name" nft \
+        'add chain ip broken pre { type filter hook prerouting priority -300; }'
+    in_ns "router-$name" nft add rule ip broken pre iifname lan "$@" drop
+}
+
+repair_router() { in_ns "router-$1" nft delete table ip broken; }
+
 # The command has no rights to change the network, so it asks through a pipe.
 serve_requests() {
     local action name
@@ -81,6 +93,9 @@ serve_requests() {
         unplug) unplug "$name" ;;
         strict) set_rp_filter "$name" 1 ;;
         loose) set_rp_filter "$name" 2 ;;
+        cut) break_router "$name" ;;
+        mute-dns) break_router "$name" udp dport 53 ;;
+        repair) repair_router "$name" ;;
         *) false ;;
         esac && echo ok >"$state/reply" || echo failed >"$state/reply"
     done

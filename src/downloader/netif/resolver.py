@@ -14,6 +14,13 @@ class DnsLookupError(OSError):
     """The interface's own DNS servers gave no address."""
 
 
+class NameNotFoundError(DnsLookupError):
+    """A DNS server did answer: no server with an IPv4 address has this name."""
+
+
+_NO_SUCH_NAME = {aiodns.error.ARES_ENOTFOUND, aiodns.error.ARES_ENODATA}
+
+
 class InterfaceResolver(AbstractResolver):
     def __init__(self, interface_name: str, servers: Sequence[str]) -> None:
         # Without servers aiodns would quietly use the system's, which belong to
@@ -44,6 +51,8 @@ class InterfaceResolver(AbstractResolver):
             )
         except aiodns.error.DNSError as error:
             reason = str(error.args[-1]) if error.args else "lookup failed"
+            if error.args and error.args[0] in _NO_SUCH_NAME:
+                raise NameNotFoundError(reason) from error
             raise DnsLookupError(reason) from error
         return [
             ResolveResult(

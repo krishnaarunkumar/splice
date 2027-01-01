@@ -81,7 +81,7 @@ stopped or paused.
 | --- | --- | --- |
 | `GET /api/networks` | - | `{"networks": [...]}`: the connected ones first, then those that were used before |
 | `PUT /api/networks/{id}/limit` | `{"daily_bytes": 2000000000}`, or `null` for no limit | 200, the network |
-| `POST /api/link-check` | `{"url": "https://..."}` | 200, the result of the check |
+| `POST /api/link-check` | `{"url": "https://...", "watch"?}` | 200, the result of the check |
 
 ```json
 {"id": 1, "label": "Home", "recognised": true, "name": "wlan0", "type": "Wi-Fi",
@@ -92,6 +92,8 @@ stopped or paused.
 - `id` belongs to the phone, Wi-Fi or adapter. `name` is its interface, which can change.
 - `recognised` is `false` if only the interface name is known.
 - `reachability` is `checking`, `online`, `login page` or `offline`, and `null` if it is not connected.
+- `color` and `pattern` say how a new download would show this network now. They mean the same as in a
+  [download](#downloads), and are `null` if it is not connected. They can change when a download starts.
 - `enforced` is `false`: a limit is saved and shown, but nothing stops at it before milestone 7.
 
 The link check answers 200 also if the link does not work. Then `result` says why:
@@ -104,6 +106,12 @@ The link check answers 200 also if the link does not work. Then `result` says wh
                "message": "...", "usable": true, "ranges": true, "status": 206, "tries": 1,
                "retry_after": null, "final_url": null, "downgraded": false, "size": 900}]}
 ```
+
+`watch` is a text of at most 64 characters that the page makes up. With it, the answer of each network is also
+sent over the [live connection](#live-updates) as soon as it comes. The reply still has all of them.
+
+Without an answer, `outcome` says what the problem is: `no internet`, `DNS lookup failed`, `name not found`,
+`no connection to the server`, `timed out` (connected, but the server is too slow) or `connection failed`.
 
 The result codes are explained in the [README](../README.md#checking-a-link).
 
@@ -236,6 +244,15 @@ What a page does with them:
    `fetching` is always the whole list, like `networks`. It is left out if nothing arrived.
 5. **`gone` comes last.** These left the list, because they were completed, cancelled or removed.
    If one is also in `downloads`, that is its last state, such as `completed`.
+
+One message is not a part of this. It has no `seq`, is sent once to every page, and is in no snapshot:
+
+```json
+{"type": "link_answer", "watch": "...", "network": {"name": "wlan0", "usable": true, "...": "..."}}
+```
+
+`network` looks like one in the reply of the link check. A page ignores every `watch` that is not its own. If
+the live connection is broken, the message is lost, and the reply brings the answer.
 
 Downloads of a terminal are read every 2 seconds, and the networks every second.
 

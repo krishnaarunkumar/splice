@@ -19,12 +19,12 @@ export function Field(props: Props) {
   const { box, label, help, rows, value, problem, isLocked, onChange, onEnter } = props;
   const id = useId();
   return (
-    <div className="mb-5">
-      <label htmlFor={id} className="block pb-1 text-step font-semibold">
+    <div className="mb-3">
+      <label htmlFor={id} className="block pb-1 font-semibold">
         {label}
       </label>
       {help && (
-        <p id={`${id}-help`} className="pb-2 text-pretty text-soft">
+        <p id={`${id}-help`} className="pb-1.5 text-pretty text-soft">
           {help}
         </p>
       )}
@@ -48,7 +48,7 @@ export function Field(props: Props) {
             onEnter();
           }
         }}
-        className="block w-full resize-y border border-edge bg-raised px-3 py-2 text-step [overflow-wrap:anywhere] placeholder:text-soft aria-invalid:border-warn"
+        className="block w-full resize-none rounded-pane border border-edge bg-raised px-3 py-2 [overflow-wrap:anywhere] placeholder:text-soft aria-invalid:border-warn"
       />
       <p id={`${id}-problem`} role="alert" className="font-semibold text-pretty text-warn">
         {problem && <span className="block pt-2">{problem}</span>}

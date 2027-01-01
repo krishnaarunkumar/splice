@@ -56,7 +56,9 @@ uv run splice networks --watch   # keep running and show every change
 
 This needs Linux 5.7 or newer, and no root. To see whether a network reaches the
 internet, Splice asks `connectivitycheck.gstatic.com` (Google) through it. Use
-`--check-url` for another address that answers HTTP 204.
+`--check-url` for another address that answers HTTP 204. If that gets no answer, Splice
+opens a connection to `1.1.1.1` (Cloudflare) and `8.8.8.8` (Google) over the same network
+and sends nothing. They need no DNS, so this shows if the network is dead or only its DNS.
 
 "USB network" means that Splice cannot tell whether a USB device is a phone or an
 Ethernet adapter. It can be used like any other network.
@@ -76,6 +78,17 @@ real answer such as 403 or 404 is never asked for twice. `get`, `resume` and
 `replace-link` do the same and print the reason for each network that did not work.
 Once one network works, they wait at most 3 seconds for the others. During a download,
 a late network keeps trying and joins when it gets an answer.
+
+If there is still no answer, Splice says for each network what the problem is. For the first
+two it also tests the network itself, as described under [Networks](#networks):
+
+| Problem | What Splice says |
+| --- | --- |
+| Dead network | Nothing on the internet answers over this network |
+| DNS | The internet works on this network, but the DNS lookup failed |
+| Server down | The internet works on this network, but this server does not answer |
+| Slow server | The server was reached, but is too slow to answer |
+| Wrong name in the link | No server with this name was found |
 
 | Result code | Meaning |
 | --- | --- |

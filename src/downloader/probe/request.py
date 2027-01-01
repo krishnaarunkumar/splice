@@ -1,11 +1,14 @@
 """Ask for the first byte of a link over one network."""
 
+import errno
 from collections.abc import Mapping
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from urllib.parse import urljoin
 
 import aiohttp
 
+from downloader.netif.resolver import NameNotFoundError
+from downloader.netif.stage import Progress, Stage
 from downloader.probe.headers import (
     clean,
     is_downgrade,
@@ -41,6 +44,13 @@ _STATUS_REPLIES: Mapping[int, tuple[Outcome, str]] = {
     500: (Outcome.SERVER_ERROR, "The server had an error of its own"),
     503: (Outcome.SERVER_BUSY, "The server is busy, try again later"),
 }
+# The system gave up before anybody answered.
+_NOBODY_THERE = {
+    errno.ENETDOWN,
+    errno.ENETUNREACH,
+    errno.EHOSTUNREACH,
+    errno.ETIMEDOUT,
+}
 
 
 @dataclass(slots=True)
@@ -50,6 +60,7 @@ class Trace:
     url: str
     redirects: int = 0
     downgraded: bool = False
+    progress: Progress = field(default_factory=Progress)
 
 
 def _status_reply(status: int) -> tuple[Outcome, str]:
@@ -141,6 +152,7 @@ async def _follow(session: aiohttp.ClientSession, trace: Trace) -> Reply:
             headers=REQUEST_HEADERS,
             allow_redirects=False,
             middlewares=(_ask_only_once,),
+            trace_request_ctx=trace.progress,
         )
         try:
             status = response.status
@@ -190,16 +202,64 @@ def _bad_redirect(status: int | None, url: str) -> Reply:
     )
 
 
+def after_redirect(message: str) -> str:
+    return f"The server redirected, but then: {message[0].lower()}{message[1:]}"
+
+
 def failure(trace: Trace, outcome: Outcome, message: str) -> Reply:
     """A request that ended without a final reply."""
     if trace.redirects:
-        message = f"The server redirected, but then: {message[0].lower()}{message[1:]}"
+        message = after_redirect(message)
     return Reply(
         outcome,
         message,
         final_url=trace.url,
         answered=trace.redirects > 0,
         downgraded=trace.downgraded,
+    )
+
+
+def out_of_time(trace: Trace) -> Reply:
+    """Say what we were waiting for when the time was over."""
+    match trace.progress.stage:
+        case Stage.LOOKING_UP:
+            return failure(
+                trace, Outcome.DNS_FAILED, "The DNS lookup got no answer in time"
+            )
+        case Stage.CONNECTED:
+            return failure(
+                trace,
+                Outcome.TIMED_OUT,
+                "The server was reached, but is too slow to answer",
+            )
+        case _:
+            return failure(
+                trace, Outcome.NOT_CONNECTED, "No connection to the server in time"
+            )
+
+
+def _lookup_failed(trace: Trace, error: aiohttp.ClientConnectorDNSError) -> Reply:
+    if isinstance(error.os_error, NameNotFoundError):
+        return failure(
+            trace, Outcome.NAME_NOT_FOUND, "No server with this name was found"
+        )
+    return failure(trace, Outcome.DNS_FAILED, "The DNS lookup failed")
+
+
+def _connection_failed(trace: Trace, error: Exception) -> Reply:
+    if isinstance(error, aiohttp.ClientConnectorError):
+        if error.os_error.errno == errno.ECONNREFUSED:
+            return failure(
+                trace, Outcome.CONNECTION_FAILED, "The server refused the connection"
+            )
+        if error.os_error.errno in _NOBODY_THERE:
+            return failure(
+                trace, Outcome.NOT_CONNECTED, "The server could not be reached"
+            )
+    return failure(
+        trace,
+        Outcome.CONNECTION_FAILED,
+        f"The connection failed ({type(error).__name__})",
     )
 
 
@@ -214,9 +274,9 @@ async def _request(session: aiohttp.ClientSession, trace: Trace) -> Reply:
     try:
         return await _follow(session, trace)
     except TimeoutError:
-        return failure(trace, Outcome.TIMED_OUT, "No answer in time")
-    except aiohttp.ClientConnectorDNSError:
-        return failure(trace, Outcome.DNS_FAILED, "The server's name was not found")
+        return out_of_time(trace)
+    except aiohttp.ClientConnectorDNSError as error:
+        return _lookup_failed(trace, error)
     except aiohttp.ClientConnectorCertificateError:
         return Reply(
             Outcome.BAD_CERTIFICATE,
@@ -238,11 +298,7 @@ async def _request(session: aiohttp.ClientSession, trace: Trace) -> Reply:
             "The connection was dropped before an answer came",
         )
     except (aiohttp.ClientError, OSError) as error:
-        return failure(
-            trace,
-            Outcome.CONNECTION_FAILED,
-            f"The connection failed ({type(error).__name__})",
-        )
+        return _connection_failed(trace, error)
     except ValueError:
         # aiohttp is stricter than we are about some host names.
         return _bad_redirect(None, trace.url)

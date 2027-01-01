@@ -302,7 +302,7 @@ async def test_hanging_server(working: int) -> None:
         assert report.reason is SingleReason.ONE_NETWORK_WORKED
     else:
         assert report.result is LinkResult.UNREACHABLE
-        assert report.explanation == "No network got an answer from the server."
+        assert report.explanation.startswith("The server was reached, but is too slow")
 
 
 async def test_refused_connection() -> None:

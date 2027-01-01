@@ -42,6 +42,7 @@ import {
   clamp,
   mix,
   type Point,
+  resize,
   smooth,
   TURN,
 } from "./tools.ts";
@@ -873,22 +874,4 @@ export class Workshop {
 /** The same angle, between minus half a turn and half a turn. */
 function shortWay(angle: number): number {
   return angle - Math.round(angle / TURN) * TURN;
-}
-
-function resize(
-  canvas: HTMLCanvasElement,
-  place: { x: number; y: number } & Size,
-  scale: number,
-): Brush {
-  canvas.width = Math.round(place.width * scale);
-  canvas.height = Math.round(place.height * scale);
-  Object.assign(canvas.style, {
-    left: `${place.x}px`,
-    top: `${place.y}px`,
-    width: `${place.width}px`,
-    height: `${place.height}px`,
-  });
-  const g = brushOf(canvas);
-  g.scale(scale, scale);
-  return g;
 }

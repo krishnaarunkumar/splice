@@ -495,6 +495,21 @@ async def test_numbers_and_colours_after_a_restart_of_the_server(
         assert [item["pieces"] for item in after["networks"]][1] == 0
 
 
+async def test_a_network_has_the_colour_that_a_new_download_will_give_it(
+    browser: Browser, files: SlowFiles
+) -> None:
+    files.go.set()
+
+    def looks(networks: list[Json]) -> dict[str, tuple[int, int]]:
+        return {item["name"]: (item["color"], item["pattern"]) for item in networks}
+
+    before = looks((await browser.ask("GET", "/api/networks"))["networks"])
+    assert before == {"net0": (0, 0), "net1": (1, 0)}
+    number = (await browser.add())["id"]
+    done = await browser.until_state(number, "completed")
+    assert looks(done["networks"]) == before
+
+
 async def test_limit_follows_a_phone_to_another_name(tmp_path: Path) -> None:
     platform = networks(2)
     source = platform.network_source

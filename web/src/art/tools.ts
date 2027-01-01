@@ -95,6 +95,25 @@ export function brushOf(canvas: HTMLCanvasElement): Brush {
   return brush;
 }
 
+/** Gives a canvas its place on the page. Painting then uses the points of the page. */
+export function resize(
+  canvas: HTMLCanvasElement,
+  place: { x: number; y: number; width: number; height: number },
+  scale: number,
+): Brush {
+  canvas.width = Math.round(place.width * scale);
+  canvas.height = Math.round(place.height * scale);
+  Object.assign(canvas.style, {
+    left: `${place.x}px`,
+    top: `${place.y}px`,
+    width: `${place.width}px`,
+    height: `${place.height}px`,
+  });
+  const g = brushOf(canvas);
+  g.scale(scale, scale);
+  return g;
+}
+
 /** Colours with their places, such as [0, "#000"], [1, "#fff"]. */
 export type Stops = [number, string][];
 export function fillWith(g: Brush, paint: CanvasGradient, stops: Stops): void {

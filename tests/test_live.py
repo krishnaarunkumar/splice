@@ -126,6 +126,48 @@ async def test_quick_download_is_not_missed(
         ]
 
 
+async def test_each_answer_of_a_link_check_is_sent_when_it_comes(
+    tmp_path: Path,
+) -> None:
+    go = asyncio.Event()
+
+    async def second_waits(request: web.Request, network: int) -> None:
+        if network == 1:
+            await go.wait()
+
+    async with (
+        browsing(tmp_path, FileServer(random_file(), second_waits)) as browser,
+        browser.live() as page,
+    ):
+
+        async def answer() -> Json:
+            # The networks may change in between, because they are tested too.
+            async with asyncio.timeout(5):
+                while (found := await page.receive_json())["type"] != "link_answer":
+                    pass
+            return dict(found)
+
+        assert (await page.receive_json())["type"] == "snapshot"
+        body = {"url": f"{browser.files}/a.bin?token=hidden", "watch": "mine"}
+        async with asyncio.TaskGroup() as group:
+            check = group.create_task(browser.ask("POST", "/api/link-check", body))
+            first = await answer()
+            # The server holds the second one back, so this came before the end.
+            assert not check.done()
+            go.set()
+            second = await answer()
+        assert "seq" not in first
+        assert first["watch"] == second["watch"] == "mine"
+        assert [first["network"], second["network"]] == check.result()["networks"]
+        assert "hidden" not in json.dumps([first, second])
+
+        # Without `watch` nobody listens, so nothing is sent.
+        await browser.ask("POST", "/api/link-check", {"url": body["url"]})
+        with pytest.raises(TimeoutError):
+            async with asyncio.timeout(0.4):
+                await answer()
+
+
 async def test_silent_while_nothing_changes(browser: Browser) -> None:
     async with browser.live() as page:
         seen = Dashboard(page)
