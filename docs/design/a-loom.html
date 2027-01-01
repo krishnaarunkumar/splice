@@ -1,0 +1,379 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Splice prototype A: Loom</title>
+<style>
+@font-face { font-family: Bricolage; src: url(fonts/bricolage-grotesque.woff2) format("woff2"); font-weight: 200 800; font-stretch: 75% 100%; }
+@font-face { font-family: Atkinson; src: url(fonts/atkinson-hyperlegible-next.woff2) format("woff2"); font-weight: 200 800; }
+:root { --ground: #d9e0e3; --ink: #14233a; --quiet: #46566b; --linen: #f7f9f8; --line: #aebbc2;
+  --n0: #1b4fa3; --n1: #c5243c; --n2: #e3a008; }
+* { box-sizing: border-box; margin: 0; }
+body { background: var(--ground); color: var(--ink); font: 400 19px/1.35 Atkinson, sans-serif; min-height: 100vh; display: grid; grid-template-rows: auto auto 1fr auto; padding: 22px 40px 20px; gap: 0; }
+h1, .percent, .speed, .mark, .label-title { font-family: Bricolage, sans-serif; font-stretch: 78%; }
+.bar { display: flex; align-items: center; gap: 14px; }
+.mark { font-size: 27px; font-weight: 800; margin-right: auto; }
+.tag { font-size: 16px; padding: 3px 10px; border: 1.5px dashed var(--quiet); border-radius: 3px; color: var(--quiet); }
+button { font: 600 17px Atkinson, sans-serif; color: var(--ink); background: none; border: 1.5px solid var(--ink); border-radius: 3px; padding: 8px 14px; cursor: pointer; }
+button:hover { background: var(--ink); color: var(--linen); }
+button:disabled { opacity: .35; pointer-events: none; }
+button:focus-visible { outline: 3px solid var(--n0); outline-offset: 3px; }
+.title { display: flex; align-items: baseline; gap: 28px; margin: 14px 0 16px; }
+h1 { font-size: 40px; font-weight: 700; line-height: 1.1; overflow-wrap: anywhere; }
+#state { font-size: 23px; font-weight: 500; color: var(--ink); margin-left: auto; text-align: right; min-width: 20ch; }
+.stage { position: relative; min-height: 520px; }
+canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
+.side { position: absolute; inset: 0 auto 0 0; width: 268px; display: flex; flex-direction: column; }
+.percent { font-size: 172px; line-height: .8; font-weight: 800; letter-spacing: -.045em; padding-top: 8px; font-variant-numeric: tabular-nums; }
+.percent small { font-size: .42em; letter-spacing: 0; font-weight: 700; margin-left: .06em; }
+.amount { font-size: 23px; margin-top: 20px; font-weight: 600; }
+.left { color: var(--quiet); min-height: 1.35em; }
+#networks { flex: 1; list-style: none; padding: 0; display: flex; flex-direction: column; justify-content: space-around; margin-top: 14px; }
+#networks li { min-height: 92px; }
+#networks.many { margin-top: 4px; } #networks.many li { min-height: 0; } #networks.many .name { font-size: 18px; } #networks.many .speed { font-size: 27px; } #networks.many .detail { font-size: 15px; line-height: 1.1; }
+.name { font-weight: 700; font-size: 21px; }
+.speed { font-size: 42px; font-weight: 700; line-height: 1.02; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.speed small { font-size: 21px; font-weight: 600; }
+.speed.word { font-size: 32px; line-height: 1.34; }
+.detail { font-size: 17px; color: var(--quiet); }
+#sewn { position: absolute; background: var(--linen); padding: 20px 30px 18px; right: 34px; bottom: 34px; visibility: hidden; box-shadow: 0 2px 0 #0003; outline: 2px dashed #14233a88; outline-offset: -8px; }
+#sewn.on { visibility: visible; animation: sew .5s cubic-bezier(.2, 1.3, .4, 1) both; }
+@keyframes sew { from { transform: translateY(-26px) rotate(-3deg); opacity: 0; } }
+.label-title { font-size: 54px; font-weight: 800; line-height: 1.05; }
+#sewn-text { font-size: 21px; }
+.others { margin-top: 14px; color: var(--quiet); border-top: 1.5px solid var(--line); padding-top: 12px; display: flex; gap: 20px; flex-wrap: wrap; }
+.others b { color: var(--ink); font-weight: 600; }
+@media (max-width: 820px) {
+  body { padding: 16px; } .bar, .title { flex-wrap: wrap; } #state { margin-left: 0; text-align: left; } h1 { font-size: 28px; }
+  .stage { min-height: 860px; } .side { width: 100%; height: 400px; } .percent { font-size: 110px; } #sewn { right: 12px; bottom: 12px; }
+}
+@media (prefers-reduced-motion: reduce) { #sewn.on { animation: none; } }
+</style>
+</head>
+<body>
+<header class="bar"><span class="mark">Splice</span><span class="tag">Prototype, simulated data</span><button id="unplug">Unplug Pixel 8</button><button id="restart">Restart</button></header>
+<div class="title"><h1 id="file"></h1><p id="state" role="status"></p></div>
+<main class="stage">
+  <canvas aria-hidden="true"></canvas>
+  <section class="side">
+    <p class="percent"><span id="percent">0</span><small>%</small></p>
+    <p class="amount" id="amount"></p><p class="left" id="left"></p>
+    <ul id="networks"></ul>
+  </section>
+  <div id="sewn"><p class="label-title">SHA-256 matches</p><p id="sewn-text"></p></div>
+</main>
+<footer class="others" id="others"></footer>
+<script src="sim.js"></script>
+<script>
+"use strict";
+const $ = (s) => document.querySelector(s);
+const canvas = $("canvas");
+const INK = "#14233a", LINEN = "#f7f9f8", SHADE = "#b4c0c6", GROUND = "#d9e0e3";
+const COLORS = ["#1b4fa3", "#c5243c", "#e3a008", "#1d8a6b", "#7a4b2a", "#5c6b7a"];
+// Lighter, for the warp under a woven piece, so that its colour fills the whole cell.
+const TINTS = ["#6f97d6", "#e8808d", "#f4cd6b", "#79c2ab", "#b8926f", "#a5b0ba"];
+const THREAD = 6; // distance between two threads of the cloth
+let W = 0, H = 0, ratio = 1, cloth = null, cells = [], layers = null;
+let index = new Map(), hands = new Map(), spin = new Map(), snaps = [];
+let born = 0, clock = 0, finishedAt = null, live = null, sett = null;
+
+const ctx = fitCanvas(canvas, (w, h, r) => {
+  W = w; H = h; ratio = r;
+  const narrow = w < 780;
+  cloth = narrow ? { x: 70, y: 430, w: w - 80, h: h - 450 } : { x: 470, y: 10, w: w - 480, h: h - 22 };
+  cloth.w = Math.floor(cloth.w / THREAD) * THREAD; cloth.h = Math.floor(cloth.h / THREAD) * THREAD;
+  layOut();
+});
+
+/** Reading order, left to right and down, so the place of a cell is its place in the file. */
+function layOut() {
+  if (!cloth || !live?.map?.length) return;
+  const count = live.map.length, old = cells;
+  const rows = clamp(Math.round(Math.sqrt(count * cloth.h / cloth.w)), 1, count);
+  cells = [];
+  for (let r = 0; r < rows; r++) {
+    const from = Math.floor(r * count / rows), to = Math.floor((r + 1) * count / rows);
+    const y0 = snap(r / rows * cloth.h), y1 = snap((r + 1) / rows * cloth.h);
+    for (let i = from; i < to; i++) {
+      const x0 = snap((i - from) / (to - from) * cloth.w), x1 = snap((i + 1 - from) / (to - from) * cloth.w);
+      cells.push({ x: x0, y: y0, w: x1 - x0, h: y1 - y0, wovenAt: old[i]?.wovenAt ?? null, back: old[i]?.back ?? null });
+    }
+  }
+  layers = { bare: layer(), woven: layer(), tartan: null };
+  weave(layers.bare, 0, 0, cloth.w, cloth.h, null, () => LINEN);
+  live.map.forEach((p, i) => { if (p.state === DONE) weaveCell(i, p.network); });
+}
+const snap = (v) => Math.round(v / THREAD) * THREAD;
+function layer() {
+  const c = document.createElement("canvas");
+  c.width = cloth.w * ratio; c.height = cloth.h * ratio;
+  const g = c.getContext("2d"); g.scale(ratio, ratio); g.canvasRef = c;
+  return g;
+}
+
+/** A twill: every weft thread passes over two warp threads and under two. */
+function weave(g, x, y, w, h, weft, warp) {
+  g.fillStyle = weft ? "#22304a" : SHADE; g.fillRect(x, y, w, h);
+  for (let i = x / THREAD; i < (x + w) / THREAD; i++) {
+    g.fillStyle = warp(i); g.fillRect(i * THREAD + .5, y, THREAD - 1, h);
+    g.fillStyle = "#0000001c"; g.fillRect(i * THREAD + THREAD - 2, y, 1.5, h);
+  }
+  if (!weft) return;
+  g.save(); g.beginPath(); g.rect(x, y, w, h); g.clip();
+  for (let j = y / THREAD; j < (y + h) / THREAD; j++) {
+    const color = weft(j), first = Math.floor(x / THREAD) - 4;
+    for (let i = first - (((first + j) % 4) + 4) % 4; i < (x + w) / THREAD; i += 4) {
+      g.fillStyle = color; g.fillRect(i * THREAD, j * THREAD + .4, THREAD * 2, THREAD - .8);
+      g.fillStyle = "#ffffff30"; g.fillRect(i * THREAD + 1, j * THREAD + 1, THREAD * 2 - 2, 1);
+      g.fillStyle = "#00000024"; g.fillRect(i * THREAD, j * THREAD + THREAD - 1.6, THREAD * 2, 1.2);
+    }
+  }
+  g.restore();
+}
+function weaveCell(i, network) {
+  const c = cells[i], color = colorOf(network);
+  weave(layers.woven, c.x, c.y, c.w, c.h, () => color, () => TINTS[COLORS.indexOf(color)] ?? "#dfe6e8");
+}
+const colorOf = (id) => (index.has(id) ? COLORS[index.get(id) % COLORS.length] : "#5c6b7a");
+
+/** The stripes of the finished cloth: each network's width is its share of saved bytes. */
+function makeSett(networks) {
+  const shares = networks.filter((n) => n.saved_bytes).sort((a, b) => b.saved_bytes - a.saved_bytes);
+  const total = shares.reduce((s, n) => s + n.saved_bytes, 0), size = 44;
+  const threads = shares.map((n) => Math.max(1, Math.round(n.saved_bytes / total * size)));
+  const [main, ...small] = threads, half = [];
+  let left = main;
+  small.forEach((count, k) => {
+    const part = Math.max(1, Math.round(main / (small.length + 1) * (k ? .7 : 1.35)));
+    half.push(...Array(Math.min(part, left)).fill(shares[0].id)); left -= Math.min(part, left);
+    half.push(...Array(count).fill(shares[k + 1].id));
+  });
+  half.push(...Array(left).fill(shares[0].id));
+  const full = [...half, ...[...half].reverse()].map(colorOf);
+  return (i) => full[((i % full.length) + full.length) % full.length];
+}
+
+function drawThread(points, color, width, flow, alpha = 1) {
+  ctx.save(); ctx.globalAlpha = alpha; ctx.lineCap = "round"; ctx.lineJoin = "round";
+  ctx.strokeStyle = "#14233a2e"; ctx.lineWidth = width + 1; ctx.translate(0, 4); trace(points); ctx.stroke(); ctx.translate(0, -4);
+  ctx.strokeStyle = color; ctx.lineWidth = width; trace(points); ctx.stroke();
+  // The twist of the thread runs along it, so the flow and its speed can be seen.
+  ctx.lineCap = "butt"; ctx.strokeStyle = "#ffffffa8"; ctx.lineWidth = Math.max(1.4, width * .5); ctx.setLineDash([11, 23]); ctx.lineDashOffset = -flow; ctx.stroke();
+  ctx.restore();
+}
+function trace(p) {
+  ctx.beginPath(); ctx.moveTo(p.sx, p.sy);
+  ctx.bezierCurveTo(p.sx + (p.ex - p.sx) * .6, p.sy, p.ex - (p.ex - p.sx) * .55, p.y, p.ex, p.y);
+  if (p.x > p.ex) ctx.lineTo(p.x, p.y);
+}
+
+function drawSpool(n, x, y, active) {
+  const color = colorOf(n.id), w = 46, h = index.size > 3 ? 44 : 74, turn = spin.get(n.id) ?? 0;
+  ctx.fillStyle = "#14233a26"; ctx.fillRect(x - w / 2 - 5, y - h / 2 + 5, w + 14, h + 8);
+  ctx.save(); ctx.beginPath(); ctx.rect(x - w / 2, y - h / 2, w, h); ctx.clip();
+  ctx.fillStyle = color; ctx.fillRect(x - w / 2, y - h / 2, w, h);
+  ctx.lineWidth = 1.6;
+  for (let k = -4; k < 20; k++) { // slanted turns, moving sideways when it unwinds
+    const yy = y - h / 2 + k * 6 + (turn * .35) % 6;
+    ctx.strokeStyle = "#00000038"; ctx.beginPath(); ctx.moveTo(x - w / 2, yy); ctx.lineTo(x + w / 2, yy + 7); ctx.stroke();
+    ctx.strokeStyle = "#ffffff38"; ctx.beginPath(); ctx.moveTo(x - w / 2, yy + 2); ctx.lineTo(x + w / 2, yy + 9); ctx.stroke();
+  }
+  ctx.restore();
+  if (!active) { ctx.fillStyle = "#d9e0e3a6"; ctx.fillRect(x - w / 2, y - h / 2, w, h); }
+  ctx.fillStyle = INK; ctx.fillRect(x - w / 2 - 5, y - h / 2 - 7, w + 10, 8); ctx.fillRect(x - w / 2 - 5, y + h / 2 - 1, w + 10, 8);
+}
+
+function spoolPlace(i, count) {
+  const li = $("#networks").children[i];
+  if (!li) return { x: 0, y: 0 };
+  const a = li.getBoundingClientRect(), b = canvas.getBoundingClientRect();
+  return W < 780 ? { x: W - 60, y: a.top - b.top + 46 } : { x: 312, y: a.top - b.top + a.height / 2 };
+}
+
+function draw(dt, time, model) {
+  clock = time; const d = model.main;
+  ctx.clearRect(0, 0, W, H);
+  if (!cloth) return;
+  writeText(d, model);
+  const places = d.networks.map((_, i) => spoolPlace(i));
+  ctx.save();
+  if (finishedAt !== null && !calm.matches) { // one pull, that tightens the cloth
+    const t = time - finishedAt, s = 1 + .022 * Math.exp(-5 * t) * Math.sin(t * 16);
+    ctx.translate(cloth.x + cloth.w / 2, cloth.y + cloth.h / 2); ctx.scale(s, 2 - s); ctx.translate(-cloth.x - cloth.w / 2, -cloth.y - cloth.h / 2);
+  }
+  ctx.fillStyle = "#14233a26"; ctx.fillRect(cloth.x + 4, cloth.y + 8, cloth.w, cloth.h);
+  if (!d.map.length) drawEmptyFrame(); else if (layers) drawCloth(d, dt);
+  ctx.restore();
+  for (const s of snaps) drawSnap(s);
+  snaps = snaps.filter((s) => clock - s.at < 1.3);
+  d.networks.forEach((n, i) => {
+    const speed = n.speed / MB, place = places[i];
+    if (n.status === "disconnected" && !snaps.some((s) => s.id === n.id)) drawLooseEnd(place, colorOf(n.id));
+    if (!calm.matches) spin.set(n.id, (spin.get(n.id) ?? 0) + speed * dt * 42);
+    if (d.state === "downloading") drawHands(n, place, speed, d, dt);
+    drawSpool(n, place.x, place.y, n.status !== "disconnected");
+  });
+}
+
+function drawEmptyFrame() {
+  ctx.fillStyle = GROUND; ctx.fillRect(cloth.x, cloth.y, cloth.w, cloth.h);
+  ctx.strokeStyle = SHADE; ctx.lineWidth = 2; ctx.strokeRect(cloth.x, cloth.y, cloth.w, cloth.h);
+}
+
+function picture(g, x = 0, y = 0, w = cloth.w, h = cloth.h) {
+  if (w <= 0 || h <= 0) return;
+  ctx.drawImage(g.canvasRef, x * ratio, y * ratio, w * ratio, h * ratio, cloth.x + x, cloth.y + y, w, h);
+}
+
+function drawCloth(d, dt) {
+  const age = calm.matches ? 9 : clock - born;
+  // Start: the warp threads fall into the frame one after the other, then the cells close.
+  ctx.fillStyle = GROUND; ctx.fillRect(cloth.x, cloth.y, cloth.w, cloth.h);
+  if (age > 1.5) picture(layers.bare);
+  else for (let x = 0; x < cloth.w; x += THREAD * 2) picture(layers.bare, x, 0, THREAD * 2, Math.round(easeOut((age - x / cloth.w * .75) / .6) * cloth.h));
+  cells.forEach((c, i) => {
+    const p = d.map[i];
+    const inAt = clamp((age - .5 - (c.x / cloth.w * .5 + c.y / cloth.h * .4)) / .35);
+    if (p.state === DONE) {
+      const t = calm.matches ? 1 : clamp((clock - (c.wovenAt ?? -9)) / .45);
+      picture(layers.woven, c.x, c.y, c.w, Math.round(easeOut(t) * c.h));
+      if (t < 1) { ctx.fillStyle = INK; ctx.fillRect(cloth.x + c.x, cloth.y + c.y + easeOut(t) * c.h - 2, c.w, 3); }
+    } else if (p.state === FETCHING || p.state === SAVING) looseCell(c, p);
+    // The seams between pieces. They disappear when the file becomes one.
+    if (inAt > 0) { ctx.strokeStyle = p.state === DONE ? "#f7f9f8" : "#6d7f8c"; ctx.lineWidth = p.state === DONE ? 2 : 1.2; ctx.globalAlpha = inAt; ctx.strokeRect(cloth.x + c.x, cloth.y + c.y, c.w, c.h); ctx.globalAlpha = 1; }
+    if (p.state === WAITING && c.back) {
+      ctx.save(); ctx.strokeStyle = c.back; ctx.lineWidth = 4; ctx.setLineDash([9, 7]); ctx.strokeRect(cloth.x + c.x + 5, cloth.y + c.y + 5, c.w - 10, c.h - 10); ctx.restore();
+    }
+  });
+  if (d.state === "verifying" || d.state === "completed") drawJoining(d, dt);
+}
+
+function looseCell(c, p) {
+  ctx.save(); ctx.translate(cloth.x + c.x, cloth.y + c.y); ctx.fillStyle = colorOf(p.network);
+  ctx.globalAlpha = .2; ctx.fillRect(0, 0, c.w, c.h); ctx.globalAlpha = .75;
+  const step = p.state === SAVING ? 6 : 12;
+  for (let y = 5; y < c.h; y += step) ctx.fillRect(0, y, c.w, 2);
+  ctx.restore();
+}
+
+let joined = 0;
+/** verified_bytes really moves this edge: what the checksum has read becomes one cloth. */
+function drawJoining(d, dt) {
+  const goal = d.state === "completed" ? 1 : (d.verified_bytes ?? 0) / d.total_bytes;
+  joined += (goal - joined) * (1 - Math.exp(-dt * 7));
+  if (goal === 1 && joined > .995) joined = 1;
+  if (!layers.tartan) { layers.tartan = layer(); sett = makeSett(d.networks); weave(layers.tartan, 0, 0, cloth.w, cloth.h, sett, sett); }
+  const x = Math.round(joined * cloth.w);
+  picture(layers.tartan, 0, 0, x, cloth.h);
+  if (joined < 1) { ctx.fillStyle = INK; ctx.fillRect(cloth.x + x - 4, cloth.y - 8, 8, cloth.h + 16); }
+  if (joined === 1 && finishedAt === null) finishedAt = clock;
+  if (finishedAt === null) return;
+  const t = calm.matches ? 1 : easeOut((clock - finishedAt - .15) / 1.1), inset = 12, length = 2 * (cloth.w + cloth.h);
+  ctx.save(); ctx.beginPath(); ctx.rect(cloth.x + inset, cloth.y + inset, cloth.w - 2 * inset, cloth.h - 2 * inset);
+  ctx.strokeStyle = LINEN; ctx.lineWidth = 3.5;
+  const dash = []; for (let l = 0; l < t * length; l += 22) dash.push(13, 9);
+  if (dash.length) { dash.push(0, length * 2); ctx.setLineDash(dash); ctx.stroke(); }
+  ctx.restore();
+  if (clock - finishedAt > (calm.matches ? 0 : .9)) $("#sewn").classList.add("on");
+}
+
+/** One hand for each connection. It holds the thread at the cell that is being fetched. */
+function drawHands(n, place, speed, d, dt) {
+  const mine = d.map.flatMap((p, i) => (p.network === n.id && (p.state === FETCHING || p.state === SAVING) ? [i] : []));
+  const list = (hands.get(n.id) ?? []).filter((h) => mine.includes(h.cell) || clock - h.seen < .3);
+  for (const i of mine) if (!list.some((h) => h.cell === i)) {
+    const free = list.find((h) => !mine.includes(h.cell));
+    if (free) free.cell = i; else list.push({ cell: i, x: cloth.x - 30, y: place.y, seen: clock });
+  }
+  hands.set(n.id, list);
+  // Every network keeps its own lane, so threads in one row do not cover each other.
+  const count = d.networks.length, lane = (index.get(n.id) - (count - 1) / 2) * Math.min(20, cells[0].h / (count + .5));
+  for (const h of list) {
+    if (mine.includes(h.cell)) h.seen = clock;
+    const c = cells[h.cell]; if (!c) continue;
+    const phase = (spin.get(n.id) ?? 0) / 90 + h.cell, swing = calm.matches ? .5 : Math.abs(((phase % 2) + 2) % 2 - 1);
+    const goalX = cloth.x + c.x + 14 + swing * (c.w - 28), goalY = cloth.y + c.y + c.h / 2 + lane, k = calm.matches ? 1 : 1 - Math.exp(-dt * 13);
+    h.x += (goalX - h.x) * k; h.y += (goalY - h.y) * k;
+    const points = { sx: place.x + 23, sy: place.y, ex: cloth.x - 16, x: h.x, y: h.y };
+    drawThread(points, colorOf(n.id), 1.6 + speed * .95, spin.get(n.id) ?? 0);
+    ctx.fillStyle = INK; ctx.beginPath(); ctx.ellipse(h.x, h.y, 17, 8, 0, 0, 7); ctx.fill();
+    ctx.fillStyle = colorOf(n.id); ctx.beginPath(); ctx.ellipse(h.x, h.y, 12, 4.2, 0, 0, 7); ctx.fill();
+  }
+}
+
+/** The thread breaks before the cloth: one end jumps back to the spool, the other falls. */
+function drawSnap(s) {
+  const t = clock - s.at, color = s.color;
+  if (calm.matches) return;
+  ctx.save(); ctx.lineCap = "round"; ctx.strokeStyle = color; ctx.lineWidth = s.width;
+  const length = mix(cloth.x - 40 - s.sx, 26, easeOut(t / .5)), wave = 34 * Math.exp(-3 * t);
+  ctx.beginPath(); ctx.moveTo(s.sx, s.sy);
+  for (let k = 1; k <= 24; k++) ctx.lineTo(s.sx + length * k / 24, s.sy + Math.sin(k * .75 - t * 26) * wave * k / 24 + 26 * (k / 24) ** 2 * clamp(t * 2));
+  ctx.stroke();
+  ctx.globalAlpha = 1 - clamp((t - .35) / .7);
+  for (const h of s.hands) {
+    const from = cloth.x - 30 + 120 * easeOut(t), drop = 420 * t * t;
+    ctx.beginPath(); ctx.moveTo(from, h.y + drop + 24);
+    ctx.quadraticCurveTo((from + h.x) / 2, h.y + drop + 50 * Math.sin(t * 9), h.x, h.y + drop * .6); ctx.stroke();
+  }
+  ctx.restore();
+}
+
+/** What is left of the thread hangs from the spool while the phone is away. */
+function drawLooseEnd(place, color) {
+  const x = place.x + 23;
+  ctx.strokeStyle = color; ctx.lineWidth = 3.5; ctx.lineCap = "round"; ctx.beginPath(); ctx.moveTo(x, place.y);
+  ctx.bezierCurveTo(x + 22, place.y, x + 26, place.y + 12, x + 20, place.y + 34); ctx.stroke();
+}
+
+let notice = null;
+function writeText(d, model) {
+  setText($("#percent"), String(percent(d)));
+  setText($("#amount"), d.total_bytes ? `${inMB(d.done_bytes)} of ${inMB(d.total_bytes)} MB` : "Size not known yet");
+  const speed = `${inMB(d.speed, 1)} MB/s`;
+  setText($("#left"), d.state === "downloading" ? `${speed}, ${about(model.secondsLeft())}` : "");
+  const words = { checking: "Checking the link on every network", downloading: `Weaving ${d.networks.filter((n) => n.status === "downloading").length} networks into one file`,
+    verifying: `Checking the file: ${Math.round((d.verified_bytes ?? 0) / d.total_bytes * 100)}% read`, completed: "Finished. Saved in Downloads" };
+  setText($("#state"), notice && clock < notice.until && d.state === "downloading" ? notice.text : words[d.state]);
+  d.networks.forEach((n, i) => {
+    const li = $("#networks").children[i]; if (!li) return;
+    const done = ["verifying", "completed"].includes(d.state), working = n.status === "downloading" && !done;
+    const big = li.children[1];
+    big.classList.toggle("word", !working && !done);
+    if (working) setHTML(big, `${inMB(n.speed, 1)} <small>MB/s</small>`);
+    else if (done) setHTML(big, `${Math.round(n.saved_bytes / d.total_bytes * 100)}% <small>of the file</small>`);
+    else setHTML(big, n.status === "disconnected" ? "Unplugged" : "Checking");
+    setText(li.children[2], `${n.type}, ${inMB(n.saved_bytes)} MB saved`);
+  });
+}
+function setHTML(e, html) { if (e.dataset.html !== html) { e.dataset.html = html; e.innerHTML = html; } }
+
+startPrototype({
+  onReset(d) {
+    live = d; cells = []; layers = null; hands.clear(); spin.clear(); snaps = []; finishedAt = null; joined = 0; notice = null;
+    index = new Map(d.networks.map((n, i) => [n.id, i]));
+    $("#sewn").classList.remove("on"); setText($("#file"), d.name);
+    $("#networks").innerHTML = d.networks.map(() => `<li><p class="name"></p><p class="speed">&nbsp;</p><p class="detail"></p></li>`).join("");
+    $("#networks").classList.toggle("many", d.networks.length > 3);
+    d.networks.forEach((n, i) => setText($("#networks").children[i].children[0], n.label));
+    $("#others").innerHTML = "<b>fedora-workstation-43.iso</b><span>Paused at 61%, 1480 of 2410 MB</span>";
+  },
+  onPieces() { born = clock; cells = []; layOut(); },
+  onPiece(i, now, before) {
+    const c = cells[i]; if (!c) return;
+    if (now.state === DONE) { c.wovenAt = clock; weaveCell(i, now.network); }
+    if (now.state === WAITING && before.state !== WAITING) c.back = colorOf(before.network); else if (now.state !== WAITING) c.back = null;
+  },
+  onNetwork(n, before) {
+    if (n.status !== "disconnected") return;
+    const i = index.get(n.id), place = spoolPlace(i), held = (hands.get(n.id) ?? []).filter((h) => clock - h.seen < .1);
+    snaps.push({ id: n.id, at: clock, color: colorOf(n.id), width: 3.5, sx: place.x + 23, sy: place.y, hands: held.map((h) => ({ ...h })) });
+    hands.delete(n.id);
+    notice = { until: clock + 7, text: `${n.label} was unplugged. Its unfinished pieces went back to the queue.` };
+  },
+  onState(state) { if (state === "completed") $("#sewn-text").textContent = `${inMB(live.total_bytes)} MB from ${live.networks.filter((n) => n.saved_bytes).length} networks. Stripe width is each one's share.`; },
+}, draw);
+</script>
+</body>
+</html>

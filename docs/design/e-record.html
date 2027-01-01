@@ -1,0 +1,195 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Splice prototype E: The moving record</title>
+<style>
+@font-face { font-family: Martian; src: url(fonts/martian-grotesk.woff2) format("woff2"); font-weight: 100 1000; font-stretch: 75% 112.5%; }
+@font-face { font-family: Overpass; src: url(fonts/overpass.woff2) format("woff2"); font-weight: 100 900; }
+:root { --ink: #14201a; --soft: #2c4236; --warn: #ffb52e; --bar: 50px; }
+* { box-sizing: border-box; margin: 0; }
+html, body { height: 100%; }
+body { background: #b0c7b0; color: var(--ink); font: 600 calc(1.4vh + .54vw)/1.3 Overpass, sans-serif; overflow: hidden; position: relative; min-width: 320px; min-height: 560px; }
+.layer { position: absolute; left: 0; top: 0; pointer-events: none; } canvas { display: block; }
+#view { position: absolute; left: 0; top: 0; right: 0; bottom: var(--bar); overflow: hidden; } #art, #plate { visibility: hidden; }
+.mark, .percent, #verdict, .speed, h1, .amount { font-family: Martian, sans-serif; font-stretch: 75%; }
+.percent { position: absolute; display: flex; align-items: baseline; justify-content: center; line-height: 1; font-weight: 900; letter-spacing: -.05em; font-variant-numeric: tabular-nums; white-space: nowrap; transform: translate(-50%, -50%); } .percent small { font-size: .5em; letter-spacing: 0; margin-left: .08em; } body.over .percent { visibility: hidden; }
+/* All texts are in normal flow, one below another. board.js makes them smaller if the board is short. */
+#board { position: absolute; container-type: size; display: flex; flex-direction: column; overflow: hidden auto; scrollbar-width: none; font-size: calc(1em * var(--fit, 1)); } #board > * { flex: none; }
+.mark { font-size: 2.1em; font-weight: 1000; line-height: 1.05; letter-spacing: -.03em; }
+h1 { font-size: 1.12em; font-weight: 600; line-height: 1.25; margin-top: .3em; overflow-wrap: anywhere; } h1:focus-visible { outline: 3px solid var(--ink); outline-offset: 2px; }
+#fullname { position: absolute; z-index: 5; display: none; background: var(--ink); color: #f6f2e6; padding: .5em .7em; overflow-wrap: anywhere; box-shadow: 0 6px 18px #0006; pointer-events: none; } #fullname.on { display: block; }
+#live, #result { margin-block: auto; padding-block: .6em; }
+.amount { font-size: calc(min(15.5cqw, 14cqh) * var(--fit, 1)); font-weight: 900; line-height: 1.05; letter-spacing: -.045em; } .amount small { display: block; font-size: .5em; letter-spacing: -.02em; } .left { font-size: 1.4em; font-weight: 700; margin-top: .4em; min-height: 1.3em; } #state { color: var(--soft); margin-top: .4em; min-height: 2.6em; max-width: 30em; }
+#result { display: none; visibility: hidden; } body.over #live { display: none; } body.over #result { display: block; } #result.on { visibility: visible; animation: say .5s ease-out both; } @keyframes say { from { opacity: 0; } }
+#verdict { display: block; font-size: calc(min(16.5cqw, 17cqh) * var(--title, 1) * var(--fit, 1)); line-height: 1.08; font-weight: 1000; letter-spacing: -.05em; } #detail { font-size: 1.2em; margin-top: .45em; overflow-wrap: anywhere; max-width: 28em; }
+#result.bad { background: var(--warn); padding: .9em 1em 1em; border: 5px solid var(--ink); } #result.bad #verdict { font-size: calc(min(14.5cqw, 17cqh) * var(--title, 1) * var(--fit, 1)); }
+h2 { font-size: 1.12em; font-weight: 800; display: none; padding-bottom: .25em; } body.over.told h2 { display: block; }
+#networks { list-style: none; padding: 0; } #networks li { display: flex; align-items: center; gap: .7em; padding: .36em 0; border-top: 2px solid #14201a40; } #networks b { font-size: 1.2em; font-weight: 700; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#networks i { flex: none; width: 2.3em; height: 2.3em; border-radius: 50%; border: .24em solid #17191a; box-shadow: inset 0 0 0 .2em var(--dye), inset 0 0 0 .32em #17191a88, 0 2px 4px #0004; background: radial-gradient(#17191a 0 9%, #f6f2e6 10% 30%, var(--dye) 31%); } #networks .out i { filter: grayscale(1) brightness(.6); } .speed { margin-left: auto; font-size: 2em; font-weight: 900; letter-spacing: -.04em; line-height: 1; font-variant-numeric: tabular-nums; white-space: nowrap; } .speed small { font-size: .5em; letter-spacing: 0; font-weight: 700; }
+.many #networks li { padding-block: .16em; } .many .speed { font-size: 1.6em; } .many #networks i { width: 1.8em; height: 1.8em; } body.over.bad #networks { display: none; }
+.narrow { font-size: 14px; } .narrow #networks { display: flex; } .narrow #networks li { flex: 1 1 0; min-width: 0; flex-direction: column; gap: .15em; padding: .4em .2em 0; } .narrow #networks b { max-width: 100%; font-size: 1em; } .narrow .speed { margin: 0; font-size: 1.35em; } .narrow.many .speed { font-size: 1em; } .narrow.many #networks b { font-size: .82em; } .narrow #state { min-height: 3.9em; } .narrow .amount small { display: inline; }
+#bar { position: absolute; left: 0; right: 0; bottom: 0; height: var(--bar); padding: 0 1.1vw; display: flex; align-items: center; gap: 5px; background: #14201a; color: #c9dac6; font-size: 14px; white-space: nowrap; overflow: auto hidden; scrollbar-width: none; } #bar > * { flex: none; }
+#bar > span { margin-left: 5px; } #bar .tag { border: 1.5px dashed #7d9484; padding: 3px 8px; margin: 0 4px 0 0; } #bar .codes { display: flex; gap: 2px; margin: 0; } #bar .rate { min-width: 52px; font-variant-numeric: tabular-nums; color: #f6f2e6; }
+button { font: 600 14px Overpass, sans-serif; color: #f6f2e6; background: #2f4639; border: 0; border-radius: 3px; padding: 9px 8px 7px; cursor: pointer; } .codes button { min-width: 25px; padding-inline: 3px; } button:hover { background: #4b6a58; } button[aria-pressed=true] { background: #f6f2e6; color: #14201a; } button:disabled { opacity: .4; pointer-events: none; } button:focus-visible { outline: 3px solid var(--warn); outline-offset: -2px; }
+@media (prefers-reduced-motion: reduce) { #result.on { animation: none; } }
+</style>
+</head>
+<body>
+<main id="view">
+  <canvas id="machine" class="layer"></canvas>
+  <div id="disc" class="layer"><canvas id="vinyl" class="layer"></canvas><canvas id="art" class="layer"></canvas></div>
+  <canvas id="sheen" class="layer"></canvas>
+  <p class="percent"><span id="percent">0</span><small>%</small></p>
+  <canvas id="flow" class="layer" aria-hidden="true"></canvas><canvas id="plate" class="layer"></canvas>
+  <section id="board">
+    <p class="mark">Splice</p>
+    <h1 id="file"></h1>
+    <div id="live"><p class="amount" id="amount"></p><p class="left" id="left"></p><p id="state" role="status"></p></div>
+    <div id="result" role="alert"><b id="verdict"></b><p id="detail"></p></div>
+    <h2>Who fetched it</h2><ul id="networks"></ul>
+  </section>
+  <div id="fullname" aria-hidden="true"></div>
+</main>
+<footer id="bar"></footer>
+<script src="sim.js"></script><script src="stage.js"></script><script src="board.js"></script><script src="record-art.js"></script><script src="record-machine.js"></script>
+<script>
+"use strict";
+const $ = (s) => document.querySelector(s), calmNow = () => calm.matches;
+/* sharp: picture points for one point of the page. widest: limit for large screens. chips: coloured threads that the cutters throw. */
+const LEVELS_OF_QUALITY = { High: { sharp: 2, widest: 2560, chips: 90 }, Medium: { sharp: 1.25, widest: 1920, chips: 50 }, Low: { sharp: 1, widest: 1366, chips: 0 } };
+const chip = !!document.createElement("canvas").getContext("webgl2", { failIfMajorPerformanceCaveat: true }); // without a graphics chip 30 frames are enough: the download needs the processor too
+const STEPS = 12, PLAY = 16; // figures for one second, and seconds of play before the record comes to rest
+let quality = LEVELS_OF_QUALITY.High, W = 0, H = 0, ratio = 1, live = null, clock = 0, end = null, notice = null, index = new Map(), view = null, box = null;
+let pieces = [], heads = [], leaving = [], chips = [], pressed = new Map(), checked = 0, needle = 0, grooves = null, shards = null, picture = null;
+const flow = $("#flow").getContext("2d"), vinyl = $("#vinyl").getContext("2d");
+const dyeOf = (id, shade = 0) => VINYL[(index.get(id) ?? 5) % VINYL.length][shade], polar = (a, q) => [q * Math.sin(a), -q * Math.cos(a)], near = (a, b) => b + Math.round((a - b) / TURN) * TURN;
+
+/* ================= places ================= */
+function resize() {
+  W = $("#view").clientWidth; H = $("#view").clientHeight; const narrow = W < 820; document.body.classList.toggle("narrow", narrow); ratio = chip ? Math.min(devicePixelRatio || 1, quality.sharp, quality.widest / W) : Math.min(1, 1920 / W);
+  const full = narrow ? Math.min(W * .485, H * .275) : Math.min(H * .485, W * .275), R = full / 1.16, x = narrow ? W / 2 : W * .022 + full, y = narrow ? H - full - 6 : H / 2; view = { x, y, R, rail: R * 1.09 };
+  Object.assign($("#board").style, narrow ? { left: "4%", top: "10px", width: "92%", height: `${y - full - 20}px` } : { left: `${x + full + W * .035}px`, top: "4%", width: `${W * .97 - x - full - W * .035}px`, height: "92%" });
+  const size = (canvas, l, t, w, h, s) => { canvas.width = Math.round(w * s); canvas.height = Math.round(h * s); Object.assign(canvas.style, { left: `${l}px`, top: `${t}px`, width: `${w}px`, height: `${h}px` }); return canvas.getContext("2d"); };
+  const m = size($("#machine"), 0, 0, W, H, Math.min(ratio, 1.5)); m.scale(Math.min(ratio, 1.5), Math.min(ratio, 1.5)); paintMachine(m, W, H, view);
+  Object.assign($("#disc").style, { left: `${x - R}px`, top: `${y - R}px`, width: `${2 * R}px`, height: `${2 * R}px` }); for (const id of ["#vinyl", "#art"]) size($(id), 0, 0, 2 * R, 2 * R, ratio);
+  const s = size($("#sheen"), x - R, y - R, 2 * R, 2 * R, Math.min(ratio, 1)); onDisc(s); paintSheen(s); const p = size($("#plate"), x - R * 1.03, y - R * 1.03, 2.06 * R, 2.06 * R, Math.min(ratio, 1.25)); onDisc(p); paintPlate(p);
+  box = { x: Math.max(0, x - full), y: Math.max(0, y - full) }; box.w = Math.min(W, x + full) - box.x; box.h = Math.min(H, y + full) - box.y; size($("#flow"), box.x, box.y, box.w, box.h, ratio); grooves = paintGrooves(Math.round(2 * R * ratio));
+  Object.assign($(".percent").style, { left: `${x}px`, top: `${y}px`, fontSize: `${R * LABEL * .78}px` }); board.key = ""; moved = "";
+  if (pieces.length) { pieces.forEach((o) => { o.shown = null; }); paintAll(); if (end) paintEnd(); }
+}
+/** Sets radius 1 = the record, 0,0 = its middle. */
+const onDisc = (g) => { const k = g.canvas.width / 2; g.setTransform(k, 0, 0, k, k, k); };
+
+/* ================= the record ================= */
+/** Pieces are arcs. As on a real record, the first ones are outside. Long and slim, for any number of pieces. */
+function layPieces(count) {
+  const r0 = LABEL + .035, r1 = .965, rings = clamp(Math.round((r1 - r0) / Math.sqrt(Math.PI * (r1 * r1 - r0 * r0) / count / 3.4)), 1, count), wide = (r1 - r0) / rings, mid = (k) => r1 - (k + .5) * wide, total = Array.from({ length: rings }, (_, k) => mid(k)).reduce((a, b) => a + b, 0); pieces = []; let from = 0, sum = 0;
+  for (let k = 0; k < rings; k++) { sum += mid(k) / total; const to = k === rings - 1 ? count : Math.min(count - (rings - 1 - k), Math.max(from + 1, Math.round(count * sum))), n = to - from; for (let i = 0; i < n; i++) { const a0 = (i + k * .37) * TURN / n, a1 = a0 + TURN / n; pieces.push({ a0, a1, q: mid(k), q0: mid(k) - wide / 2, q1: mid(k) + wide / 2, back: null, shown: null }); } from = to; }
+}
+/** The outline of a piece, or of its first part. */
+function arcPath(p, part = 1, gap = .0022) { const o = new Path2D(), g = gap / p.q, a = p.a0 + g - Math.PI / 2, b = mix(p.a0 + g, p.a1 - g, part) - Math.PI / 2; o.arc(0, 0, p.q1 - gap, a, b); o.arc(0, 0, p.q0 + gap, b, a, true); o.closePath(); return o; }
+function paintAll() {
+  const g = vinyl; g.setTransform(1, 0, 0, 1, 0, 0); g.clearRect(0, 0, g.canvas.width, g.canvas.height); onDisc(g); g.fillStyle = "#17191a"; ring(g, 0, 0, .992); g.fill(); g.drawImage(grooves, -1, -1, 2, 2); g.fillStyle = "#0b0c0c"; ring(g, 0, 0, LABEL + .012); g.fill(); g.fillStyle = PAPER; ring(g, 0, 0, LABEL); g.fill(); g.strokeStyle = "#17191a"; g.lineWidth = .006; ring(g, 0, 0, LABEL * .94); g.stroke(); pieces.forEach((_, i) => paintPiece(i));
+}
+/** One piece. Only drawn again if it changed. part: how much of a new piece is pressed in. */
+function paintPiece(i) {
+  const p = pieces[i], m = live.map[i], done = m.state === DONE, busy = m.state === FETCHING || m.state === SAVING, part = pressed.has(i) ? clamp((clock - pressed.get(i)) / .42) : 1, key = [done, busy, m.network, p.back, i < checked, Math.round(part * 20)].join(); if (p.shown === key) return; p.shown = key;
+  const g = vinyl, all = arcPath(p, 1, 0); onDisc(g); g.save(); g.clip(all); g.fillStyle = "#17191a"; g.fill(all); if (done) { g.fillStyle = dyeOf(m.network); g.fill(arcPath(p, part)); g.fillStyle = ["#ffffff1c", "#00000000", "#0000001f"][i * 7 % 3]; g.fill(arcPath(p, part)); if (part < 1) { const a = mix(p.a0, p.a1, part); g.strokeStyle = "#fff"; g.lineWidth = .014; g.beginPath(); g.moveTo(...polar(a, p.q0)); g.lineTo(...polar(a, p.q1)); g.stroke(); } }
+  else if (busy) { g.fillStyle = dyeOf(m.network, 1) + "66"; g.fill(arcPath(p)); g.strokeStyle = dyeOf(m.network); g.lineWidth = .010; g.stroke(arcPath(p, 1, .007)); } // being cut: only marked, because the API does not say how far a piece is
+  else { g.strokeStyle = p.back ?? "#3b413e"; g.lineWidth = p.back ? .012 : .0035; if (p.back) g.setLineDash([.022, .016]); g.stroke(arcPath(p, 1, p.back ? .008 : .005)); g.setLineDash([]); }
+  const x0 = -1; g.drawImage(grooves, x0, x0, 2, 2); if (i < checked) { g.strokeStyle = "#ffffff"; g.lineWidth = .010; g.stroke(arcPath(p, 1, .004)); } g.restore();
+}
+
+/* ================= cutters ================= */
+/** One cutter for each connection. It runs around the rail; its arm reaches inwards to the piece. */
+function moveHeads(d, dt) {
+  const busy = new Map(d.networks.map((n) => [n.id, []])); if (d.state === "downloading") d.map.forEach((p, i) => { if (p.state === FETCHING || p.state === SAVING) busy.get(p.network)?.push(i); });
+  for (const n of d.networks) { const mine = busy.get(n.id); let list = heads.filter((h) => h.id === n.id);
+    for (const h of list) if (!mine.includes(h.piece) && clock - h.seen > .5) { h.gone = clock; h.cold = n.status === "disconnected"; leaving.push(h); } list = list.filter((h) => !h.gone);
+    for (const i of mine) if (!list.some((h) => h.piece === i)) { const free = list.find((h) => !mine.includes(h.piece)), p = pieces[i]; if (free) free.piece = i; else list.push({ id: n.id, piece: i, a: (p.a0 + p.a1) / 2, q: 1.09, va: 0, vq: 0, lift: 1, turn: i, seen: clock }); }
+    for (const h of list) { const p = pieces[h.piece], middle = near(h.a, (p.a0 + p.a1) / 2), half = (p.a1 - p.a0) * .40; if (mine.includes(h.piece)) h.seen = clock; h.turn += dt * (.35 + n.speed / MB * .22); const goal = calmNow() ? middle : middle - Math.cos(h.turn * Math.PI) * half, far = Math.abs(goal - h.a) > half * 2.4 || Math.abs(h.q - p.q) > .05;
+      if (calmNow()) { h.a = goal; h.q = p.q; h.lift = 0; } else { h.va += ((goal - h.a) * 90 - h.va * 15) * dt; h.vq += (((Math.abs(goal - h.a) > .5 ? 1.0 : p.q) - h.q) * 110 - h.vq * 17) * dt; h.a += h.va * dt; h.q += h.vq * dt; h.lift += ((far ? 1 : 0) - h.lift) * (1 - Math.exp(-dt * 12)); } // lifted while it travels, down while it cuts
+      if (h.lift < .15 && chips.length < quality.chips && !calmNow() && Math.random() < dt * (5 + n.speed / MB * 5)) { const [x, y] = polar(h.a, h.q), s = Math.sign(h.va || 1); chips.push({ x, y, vx: -s * Math.cos(h.a) * .35 + (Math.random() - .5) * .3, vy: -s * Math.sin(h.a) * .35 + (Math.random() - .5) * .3, turn: Math.random() * 6, spin: (Math.random() - .5) * 14, long: .02 + Math.random() * .035, dye: dyeOf(n.id), at: clock }); } }
+    heads = [...heads.filter((h) => h.id !== n.id), ...list]; }
+  for (const h of leaving) { h.lift += (1.6 - h.lift) * (1 - Math.exp(-dt * 7)); h.q += (1.09 - h.q) * (1 - Math.exp(-dt * (h.cold ? 2.2 : 6))); } leaving = leaving.filter((h) => clock - h.gone < (h.cold ? 1.6 : .5)); chips = chips.filter((c) => clock - c.at < .8); for (const c of chips) { c.x += c.vx * dt; c.y += c.vy * dt; c.vx *= 1 - 2.2 * dt; c.vy *= 1 - 2.2 * dt; c.turn += c.spin * dt; }
+}
+function drawHead(g, h, alpha = 1) {
+  const dye = h.cold ? "#7c8781" : dyeOf(h.id), deep = h.cold ? "#525b56" : dyeOf(h.id, 1), rail = 1.09, tip = h.q; g.globalAlpha = alpha;
+  const shape = (shadow) => { g.save(); if (shadow) g.translate(.012 + .035 * h.lift, .018 + .05 * h.lift); g.rotate(h.a); const c = (x) => (shadow ? "#0000004d" : x);
+    g.fillStyle = c("#dfe5e0"); g.fillRect(-.013, -rail, .026, rail - tip); if (!shadow) { g.fillStyle = "#8e9a93"; g.fillRect(.004, -rail, .009, rail - tip); }
+    g.fillStyle = c("#1b2420"); g.beginPath(); g.roundRect(-.058, -rail - .050, .116, .088, .014); g.fill(); g.fillStyle = c(dye); g.beginPath(); g.roundRect(-.046, -rail - .039, .092, .066, .009); g.fill(); if (!shadow) { g.fillStyle = "#fff8"; g.fillRect(-.040, -rail - .034, .080, .011); }
+    const k = 1 + .16 * h.lift; g.translate(0, -tip); g.scale(k, k); g.fillStyle = c("#1b2420"); g.beginPath(); g.roundRect(-.040, -.062, .080, .100, .016); g.fill(); g.fillStyle = c(dye); g.beginPath(); g.roundRect(-.030, -.052, .060, .066, .010); g.fill(); if (!shadow) { g.fillStyle = deep; g.fillRect(-.030, -.012, .060, .026); g.fillStyle = "#fff"; g.beginPath(); g.moveTo(-.013, .034); g.lineTo(.013, .034); g.lineTo(0, .060); g.fill(); } g.restore(); }; shape(true); shape(false); g.globalAlpha = 1;
+}
+function drawFlow(d) {
+  const g = flow, k = view.R * ratio; g.setTransform(1, 0, 0, 1, 0, 0); g.clearRect(0, 0, g.canvas.width, g.canvas.height); g.setTransform(k, 0, 0, k, (view.x - box.x) * ratio, (view.y - box.y) * ratio); if (shards) { drawShards(g); return; } if (end) { const away = clamp((clock - (end.at ?? clock)) / .45); if (away < 1 && !calmNow()) for (const h of heads) { h.lift = 1 + away; h.q = mix(h.q, 1.09, .12); drawHead(g, h, 1 - away); } return; }
+  g.lineCap = "round"; for (const c of chips) { g.save(); g.translate(c.x, c.y); g.rotate(c.turn); g.globalAlpha = 1 - (clock - c.at) / .8; g.strokeStyle = c.dye; g.lineWidth = .007; g.beginPath(); g.arc(0, 0, c.long * .5, 0, 4.2); g.stroke(); g.restore(); } g.globalAlpha = 1;
+  for (const h of leaving) drawHead(g, h, h.cold ? 1 - smooth((clock - h.gone - .9) / .7) : 1 - (clock - h.gone) / .5); for (const h of heads) drawHead(g, h);
+  if (d.state === "verifying" && pieces.length) { // the needle plays the record once, from the first piece to the last
+    const at = clamp(needle, 0, pieces.length - .001), p = pieces[Math.floor(at)], [x, y] = polar(mix(p.a0, p.a1, at % 1), p.q), px = 1.02, py = -1.02, a = Math.atan2(y - py, x - px); for (const [o, c1, c2] of [[.03, "#0000004d", "#0000004d"], [0, "#eef2ee", "#17191a"]]) { g.save(); g.translate(o, o * 1.4); g.strokeStyle = c1; g.lineWidth = .034; g.beginPath(); g.moveTo(px, py); g.lineTo(x - Math.cos(a) * .05, y - Math.sin(a) * .05); g.stroke(); g.fillStyle = c1; ring(g, px, py, .10); g.fill(); g.fillStyle = c2; ring(g, px, py, .055); g.fill(); g.translate(x, y); g.rotate(a); g.fillStyle = c2; g.beginPath(); g.roundRect(-.13, -.036, .13, .072, .012); g.fill(); g.restore(); } g.fillStyle = "#fff"; ring(g, x, y, .018); g.fill(); }
+}
+
+/* ================= endings ================= */
+/** Seconds after the end: the plate falls, presses, lifts; then the record turns. */
+const FALL = .45, HIT = .92, LIFT = 1.45, OFF = 2.05, SPIN = 1.9, LOCK = 4.1;
+function ending() {
+  if (!end) return { t: 0 }; if (end.at === null) end.at = clock; return { t: calmNow() ? 99 : clock - end.at }; // starts when it is first seen
+}
+/** How far the record has turned. First it runs up smoothly; then the lamp shows only every whole figure. */
+function turned(t) {
+  if (calmNow() || !picture) return 0; const step = TURN / picture.frames, full = step * STEPS, run = LOCK - SPIN, stop = LOCK + PLAY, slow = 2; if (t < SPIN) return 0; const s = Math.min(t, LOCK) - SPIN, up = full * s * s / run / 2; if (t < LOCK) return up;
+  if (picture.smooth) { const u = Math.min(t, stop + slow), v = Math.max(0, u - stop); return up + full * (Math.min(u, stop) - LOCK) + full * (v - v * v / slow / 2); }
+  const start = Math.ceil(full * run / 2 / step); return step * (start + Math.min(Math.floor((t - LOCK) * STEPS), PLAY * STEPS));
+}
+function paintEnd() {
+  if (end.kind === "wrong") { breakDisc(); return; } const g = $("#art").getContext("2d"); g.setTransform(1, 0, 0, 1, 0, 0); g.clearRect(0, 0, g.canvas.width, g.canvas.height); onDisc(g); g.fillStyle = "#17191a"; ring(g, 0, 0, .992); g.fill();
+  if (end.kind === "match") picture = paintRecord(g, live.sha256, live.networks.map((n, i) => ({ color: i, share: n.saved_bytes / live.total_bytes })).filter((n) => n.share)); else { picture = { frames: 20, smooth: true }; g.fillStyle = PAPER; ring(g, 0, 0, LABEL); g.fill(); g.strokeStyle = "#17191a"; g.lineWidth = .006; ring(g, 0, 0, LABEL * .94); g.stroke(); g.fillStyle = "#c9c4b4"; g.fillRect(-.2, -.14, .4, .012); g.fillRect(-.2, .14, .4, .012); g.fillRect(-.2, .20, .26, .012); }
+  g.drawImage(grooves, -1, -1, 2, 2); g.fillStyle = "#0b0c0c"; ring(g, 0, 0, .022); g.fill(); g.fillStyle = "#dfe5e0"; ring(g, 0, 0, .014); g.fill();
+}
+function breakDisc() {
+  const r = randomFrom("3e8a51d7".repeat(8)), n = 7, cut = Array.from({ length: n }, (_, i) => { const a = (i + r.range(-.28, .28)) * TURN / n; return [[.05, a], ...Array.from({ length: 6 }, (_, k) => [.22 + k * .1544, a + r.range(-.10, .10)])].map(([q, b]) => polar(b, q)); });
+  shards = cut.map((c, i) => { const next = cut[(i + 1) % n], p = new Path2D(), a = Math.atan2(c[6][0], -c[6][1]), b = near(a + TURN / n, Math.atan2(next[6][0], -next[6][1])); c.forEach(([x, y], k) => (k ? p.lineTo(x, y) : p.moveTo(x, y))); p.arc(0, 0, .992, a - Math.PI / 2, b - Math.PI / 2); [...next].reverse().forEach(([x, y]) => p.lineTo(x, y)); p.closePath(); return { path: p, a: (a + b) / 2, far: r.range(.05, .12), turn: r.range(-.10, .10) }; });
+}
+function drawShards(g) { const t = smooth((ending().t - .25) / .5); for (const s of shards) { const [x, y] = polar(s.a, s.far * t); for (const shadow of [true, false]) { g.save(); g.translate(x + (shadow ? .02 : 0), y + (shadow ? .03 : 0)); g.rotate(s.turn * t); if (shadow) { g.fillStyle = "#0006"; g.save(); g.beginPath(); g.arc(0, 0, .99, 0, TURN); g.clip(); g.fill(s.path); g.restore(); } else { g.clip(s.path); g.drawImage(vinyl.canvas, -1, -1, 2, 2); g.strokeStyle = "#f6f2e6"; g.lineWidth = .012 * t; g.stroke(s.path); } g.restore(); } } }
+
+/* ================= one frame ================= */
+let moved = "", quiet = false;
+function draw(dt, time, model) {
+  clock = time; const d = model.main; if (!view || !d) return false; writeText(d, model); if (calmNow()) { chips = []; leaving = []; pressed.clear(); }
+  if (d.map.length && !end) { moveHeads(d, dt); for (const [i, at] of pressed) if (clock - at > .5) { pressed.delete(i); }
+    if (d.state === "verifying") { const goal = (d.verified_bytes ?? 0) / d.total_bytes * pieces.length; needle = calmNow() ? goal : needle + (goal - needle) * (1 - Math.exp(-dt * 9)); checked = Math.floor(needle); } d.map.forEach((_, i) => paintPiece(i)); }
+  const e = ending(); if (!end || !quiet) drawFlow(d); quiet = !!end && e.t > 1.2; setScene(e);
+  return !calmNow() && (["downloading", "verifying"].includes(d.state) || (end !== null && e.t < (end.kind === "wrong" ? 1.4 : LOCK + PLAY + 2)));
+}
+/** The ending only moves finished pictures. */
+function setScene(e) {
+  const t = e.t, shown = end && end.kind !== "wrong" && t >= HIT, fall = clamp((t - FALL) / (HIT - FALL)), lift = smooth((t - LIFT) / (OFF - LIFT)), plate = end && end.kind !== "wrong" && t > FALL && t < OFF, angle = shown ? turned(t) : 0, big = plate ? 1 + .55 * (1 - fall * fall) + .6 * lift : 1, shake = plate && t > HIT && t < HIT + .25 ? Math.sin((t - HIT) * 75) * 3.5 * (1 - (t - HIT) / .25) : 0, key = [shown, !!shards, angle.toFixed(4), big.toFixed(3), lift.toFixed(3), shake.toFixed(1)].join(); if (key === moved) return; moved = key;
+  $("#art").style.visibility = shown ? "visible" : "hidden"; $("#vinyl").style.visibility = shown || shards ? "hidden" : "visible"; $("#sheen").style.visibility = shards || (!chip && quality === LEVELS_OF_QUALITY.Low) ? "hidden" : "visible"; /* one see-through layer less for the processor */ $("#disc").style.transform = angle || shake ? `translateY(${shake.toFixed(1)}px) rotate(${(angle % TURN).toFixed(5)}rad)` : "none"; const p = $("#plate").style; p.visibility = plate ? "visible" : "hidden"; if (plate) { p.transform = `translateY(${shake.toFixed(1)}px) scale(${big.toFixed(3)})`; p.opacity = Math.min(1, fall * 2.5) * (1 - lift); }
+}
+
+/* ================= words ================= */
+function writeText(d, model) {
+  setText($("#percent"), String(percent(d))); const a = $("#amount"), amount = d.total_bytes ? `${inMB(d.done_bytes)} MB <small>of ${inMB(d.total_bytes)} MB</small>` : "Size not known yet"; if (a.dataset.text !== amount) { a.dataset.text = amount; a.innerHTML = amount; } setText($("#left"), d.state === "downloading" ? `${inMB(d.speed, 1)} MB/s, ${about(model.secondsLeft())}` : "");
+  const words = { checking: "Checking the link on every network.", downloading: "Every cutter carves its piece into the record. The picture is pressed in only after the checksum matches.", verifying: `The needle checks every piece. Checksum: ${Math.round((d.verified_bytes ?? 0) / d.total_bytes * 100)}% read.`, completed: "", failed: "" }; setText($("#state"), notice && clock < notice.until && d.state === "downloading" ? notice.text : words[d.state]);
+  d.networks.forEach((n, i) => { const li = $("#networks").children[i]; if (!li) return; const text = end && end.kind !== "wrong" ? `${Math.round(n.saved_bytes / d.total_bytes * 100)}%` : n.status === "disconnected" ? "Unplugged" : n.status === "checking" ? "Checking" : n.status === "waiting" || n.status === null ? "Done" : `${inMB(n.speed, 1)} <small>MB/s</small>`; if (li.dataset.text !== text) { li.dataset.text = text; li.children[2].innerHTML = text; } li.classList.toggle("out", n.status === "disconnected" && !end); });
+  if (end) { const t = end.at === null ? 0 : clock - end.at; if (calmNow() || t > (end.kind === "wrong" ? .7 : 2.1)) $("#result").classList.add("on"); } const b = document.body.classList; b.toggle("over", !!end); b.toggle("told", !!end && end.kind !== "wrong"); b.toggle("bad", end?.kind === "wrong"); b.toggle("many", d.networks.length > 3);
+  board.name = testName ?? d.name; board.fit([board.name, end?.kind, document.body.className, d.state, $("#left").textContent.length > 26, $("#state").textContent.length > 80, d.networks.length].join("|"));
+}
+function sayEnd(d) {
+  const text = { match: ["SHA-256 matches", `Verified. This moving picture was made from the file's own fingerprint: ${d.sha256?.slice(0, 8)}...`], none: ["Complete", "Checksum not provided, so the record stays plain."], wrong: ["Wrong checksum", "This is not the file you expected. Do not open it. There is no artwork."] }[end.kind]; setText($("#verdict"), text[0]); setText($("#detail"), text[1]); $("#result").classList.toggle("bad", end.kind === "wrong");
+}
+
+/* ================= start ================= */
+function begin(d) { live = d; end = null; notice = null; heads = []; leaving = []; chips = []; pressed.clear(); checked = 0; needle = 0; shards = null; picture = null; quiet = false; pieces = []; moved = ""; board.key = ""; index = new Map(d.networks.map((n, i) => [n.id, i])); $("#result").classList.remove("on"); const g = $("#art").getContext("2d"); g.setTransform(1, 0, 0, 1, 0, 0); g.clearRect(0, 0, g.canvas.width, g.canvas.height); }
+let waiting = 0; addEventListener("resize", () => { clearTimeout(waiting); waiting = setTimeout(() => { resize(); prototype.wake(); }, 150); }); resize();
+startStage({
+  onReset(d) { begin(d); $("#networks").innerHTML = d.networks.map((_, i) => `<li><i style="--dye:${VINYL[i % VINYL.length][0]}"></i><b></b><span class="speed"></span></li>`).join(""); d.networks.forEach((n, i) => setText($("#networks").children[i].children[1], n.label)); paintAll(); },
+  onPieces(count) { layPieces(count); paintAll(); },
+  onPiece(i, now, before) { const p = pieces[i]; if (!p) return; if (now.state === DONE && before.state !== WAITING && !calmNow()) pressed.set(i, clock); p.back = now.state === WAITING && before.state !== WAITING ? dyeOf(before.network) : now.state === WAITING ? p.back : null; },
+  onNetwork(n) { if (n.status === "disconnected") notice = { until: clock + 8, text: `${n.label} was unplugged. Its cutters lifted, and its unfinished pieces went back for the others.` }; },
+  onState(state) { if (!["completed", "failed"].includes(state)) return; const d = live; end = { at: null, kind: state === "failed" ? "wrong" : d.checksum ? "match" : "none" }; pressed.clear(); if (pieces.length) { pieces.forEach((_, i) => paintPiece(i)); paintEnd(); } sayEnd(d); }, // only now does the page learn the SHA-256
+}, draw, { tools: [["Spin again", () => { if (end && end.kind !== "wrong" && clock - end.at > LOCK) end.at = clock - SPIN; }]], quality: { levels: ["High", "Medium", "Low"], first: chip ? "High" : "Low", cap: () => (chip || quality === LEVELS_OF_QUALITY.High ? 60 : 30), set(name) { quality = LEVELS_OF_QUALITY[name]; if (live) resize(); } } });
+</script>
+</body>
+</html>

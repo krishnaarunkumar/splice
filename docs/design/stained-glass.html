@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Splice: Stained glass, the final design</title>
+<link rel="stylesheet" href="stained-glass.css">
+</head>
+<body>
+<main id="view">
+  <canvas id="close" class="layer"></canvas>
+  <div id="world" class="layer"><canvas id="night" class="layer"></canvas><canvas id="light" class="layer"></canvas><canvas id="art" class="layer"></canvas></div>
+  <canvas id="flow" class="layer" aria-hidden="true"></canvas>
+  <section id="board">
+    <p class="mark">Splice</p>
+    <h1 id="file"></h1>
+    <div id="live"><p class="percent"><span id="percent">0</span><small>%</small></p><p class="amount" id="amount"></p><p class="left" id="left"></p><p id="state" role="status"></p></div>
+    <div id="result" role="alert"><b id="verdict"></b><p id="detail"></p></div>
+    <h2>Who fetched it</h2><ul id="networks"></ul>
+  </section>
+  <div id="fullname" aria-hidden="true"></div>
+</main>
+<footer id="bar"></footer>
+<script src="sim.js"></script><script src="stage.js"></script><script src="stained-glass-data.js"></script><script src="board.js"></script>
+<script src="glass-art.js"></script><script src="glass-nave.js"></script><script src="stained-glass-streams.js"></script><script src="stained-glass.js"></script>
+</body>
+</html>

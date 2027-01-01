@@ -1,0 +1,64 @@
+@font-face { font-family: Shoulders; src: url(fonts/big-shoulders.woff2) format("woff2"); font-weight: 100 900; }
+@font-face { font-family: Overpass; src: url(fonts/overpass.woff2) format("woff2"); font-weight: 100 900; }
+:root { --night: #0b0807; --text: #f3ecda; --soft: #cfc4b1; --line: #f3ecda2e; --lead: #5d4c3c; --warn: #ffb52e; --on-warn: #221605; --bar: 50px; }
+* { box-sizing: border-box; margin: 0; }
+html, body { height: 100%; }
+body { background: var(--night); color: var(--text); font: 500 calc(1.35vh + .54vw)/1.3 Overpass, sans-serif; overflow: hidden; position: relative; min-width: 320px; min-height: 560px; }
+canvas { display: block; }
+.layer { position: absolute; left: 0; top: 0; pointer-events: none; }
+#view { position: absolute; inset: 0 0 var(--bar) 0; overflow: hidden; }
+#light, #art { visibility: hidden; }
+.mark, .percent, #verdict, .speed, h1, #networks i { font-family: Shoulders, sans-serif; }
+
+/* All texts are in normal flow, one below another. board.js makes them smaller if the board is short. */
+#board { position: absolute; container-type: size; display: flex; flex-direction: column; overflow: hidden auto; scrollbar-width: none; font-size: calc(1em * var(--fit, 1)); }
+#board > * { flex: none; }
+.mark { font-size: 2em; font-weight: 900; line-height: 1; }
+h1 { font-size: 1.35em; font-weight: 600; line-height: 1.2; margin-top: .25em; color: var(--soft); overflow-wrap: anywhere; }
+h1:focus-visible { outline: 2px solid var(--warn); outline-offset: 2px; }
+#fullname { position: absolute; z-index: 5; display: none; background: var(--text); color: #17100c; padding: .5em .7em; overflow-wrap: anywhere; box-shadow: 0 6px 18px #000a; pointer-events: none; }
+#fullname.on { display: block; }
+#live, #result { margin-block: auto; padding-block: .6em; }
+.percent { display: flex; align-items: baseline; font-size: calc(min(48cqw, 31cqh) * var(--fit, 1)); font-weight: 800; line-height: .98; letter-spacing: -.02em; font-variant-numeric: tabular-nums; }
+.percent small { font-size: .5em; margin-left: .06em; }
+.amount { font-size: 1.4em; font-weight: 700; }
+.left { font-size: 1.15em; font-weight: 600; min-height: 1.3em; }
+#state { color: var(--soft); margin-top: .4em; min-height: 2.6em; max-width: 30em; }
+#result { display: none; visibility: hidden; }
+body.over #live { display: none; } body.over #result { display: block; }
+#result.on { visibility: visible; animation: say .6s ease-out both; }
+@keyframes say { from { opacity: 0; } }
+#verdict { display: block; font-size: calc(min(24cqw, 17cqh) * var(--title, 1) * var(--fit, 1)); line-height: 1.07; font-weight: 900; }
+#detail { font-size: 1.15em; margin-top: .4em; overflow-wrap: anywhere; max-width: 28em; }
+#result.bad { background: var(--warn); color: var(--on-warn); padding: .9em 1em 1em; }
+#result.bad #verdict { font-size: calc(min(20.5cqw, 17cqh) * var(--title, 1) * var(--fit, 1)); }
+h2 { font-size: 1.12em; font-weight: 700; display: none; padding-bottom: .2em; } body.over.told h2 { display: block; }
+
+/* One row for each network: name, speed, and the numbered mouth that its glass runs from. */
+#networks { list-style: none; padding: 0; }
+#networks li { border-top: 1px solid var(--line); }
+#networks button { display: flex; align-items: center; gap: .7em; width: 100%; padding: .42em .3em .42em .4em; background: none; border-radius: 0; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+#networks b { font-size: 1.12em; font-weight: 600; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.speed { margin-left: auto; font-size: 2.3em; font-weight: 800; line-height: 1; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.speed small { font-size: .52em; font-weight: 600; }
+#networks i { flex: none; display: grid; place-items: center; width: 1.45em; height: 1.45em; font-size: 1.3em; font-weight: 900; font-style: normal; line-height: 1; border-radius: 50%; border: 3px solid var(--lead); background: var(--dye); color: var(--ink); }
+#networks .out { color: var(--soft); } #networks .out i { filter: brightness(.4) saturate(.4); }
+#networks .watched button { background: #f3ecda1f; } #networks .watched i { border-color: var(--text); }
+body.watching #networks li:not(.watched) { opacity: .55; }
+.many #networks button { padding-block: .14em; } .many .speed { font-size: 1.7em; } .many #networks i { font-size: 1.08em; }
+body.over.bad #networks { display: none; } body.over #networks button { cursor: default; }
+
+/* Phones and narrow windows: texts above, window below. */
+.narrow { font-size: 14px; }
+.narrow #networks { display: flex; } .narrow #networks li { flex: 1 1 0; min-width: 0; }
+.narrow #networks button { flex-direction: column; gap: .1em; padding: .4em .2em .2em; } .narrow #networks b { max-width: 100%; }
+.narrow .speed { margin: 0; font-size: 1.75em; } .narrow.many .speed { font-size: 1.2em; } .narrow.many #networks b { font-size: .85em; } .narrow #state { min-height: 3.9em; }
+
+/* Buttons of the prototype. Not part of the design. */
+#bar { position: absolute; left: 0; right: 0; bottom: 0; height: var(--bar); padding: 0 1vw; display: flex; align-items: center; gap: 4px; background: var(--night); color: var(--soft); font-size: 13.5px; white-space: nowrap; overflow: auto hidden; scrollbar-width: none; }
+#bar > * { flex: none; } #bar > span { margin-left: 4px; }
+#bar .tag { border: 1.5px dashed #857663; padding: 3px 6px; margin: 0 3px 0 0; } #bar .codes { display: flex; gap: 2px; margin: 0; } #bar .rate { min-width: 48px; font-variant-numeric: tabular-nums; color: var(--text); }
+button { font: 600 13.5px Overpass, sans-serif; color: var(--text); background: #32271f; border: 0; border-radius: 3px; padding: 9px 7px 7px; cursor: pointer; }
+.codes button { min-width: 23px; padding-inline: 2px; } #bar button:hover { background: #57432f; } #bar button[aria-pressed=true] { background: var(--text); color: #17100c; }
+button:disabled { opacity: .4; pointer-events: none; } button:focus-visible { outline: 3px solid var(--warn); outline-offset: -3px; }
+@media (prefers-reduced-motion: reduce) { #result.on { animation: none; } }

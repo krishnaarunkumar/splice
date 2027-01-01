@@ -1,0 +1,311 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Splice prototype B: Island</title>
+<style>
+@font-face { font-family: Martian; src: url(fonts/martian-grotesk.woff2) format("woff2"); font-weight: 100 1000; font-stretch: 75% 112.5%; }
+@font-face { font-family: Overpass; src: url(fonts/overpass.woff2) format("woff2"); font-weight: 100 900; }
+:root { --sea: #0f4c73; --deep: #0a3553; --foam: #f3fafc; --soft: #bfdcea; }
+* { box-sizing: border-box; margin: 0; }
+body { background: var(--sea); color: var(--foam); font: 500 20px/1.35 Overpass, sans-serif; height: 100vh; min-height: 640px; position: relative; overflow: hidden; }
+canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
+.mark, h1, .percent, .speed, .result b { font-family: Martian, sans-serif; }
+.top { position: absolute; inset: 22px 36px auto; display: flex; align-items: center; gap: 12px; }
+.mark { font-size: 21px; font-weight: 800; font-stretch: 112%; margin-right: auto; }
+.tag { font-size: 16px; padding: 4px 12px 2px; border-radius: 20px; background: var(--deep); color: var(--soft); }
+button { font: 700 17px Overpass, sans-serif; color: var(--deep); background: var(--foam); border: 0; border-radius: 22px; padding: 11px 18px 8px; cursor: pointer; }
+button:hover { background: #ffd24a; } button:disabled { opacity: .4; pointer-events: none; }
+button:focus-visible { outline: 3px solid #ffd24a; outline-offset: 3px; }
+.file { position: absolute; left: 36px; top: 78px; max-width: 430px; }
+h1 { font-size: 27px; line-height: 1.22; font-weight: 700; font-stretch: 80%; overflow-wrap: anywhere; }
+#state { font-size: 22px; margin-top: 10px; color: var(--soft); max-width: 31ch; }
+.total { position: absolute; left: 36px; bottom: 26px; }
+.percent { font-size: 132px; font-weight: 800; font-stretch: 80%; line-height: .95; letter-spacing: -.05em; }
+.percent small { font-size: .45em; letter-spacing: 0; }
+.amount { font-size: 24px; font-weight: 700; } .left { color: var(--soft); min-height: 1.35em; }
+#others { position: absolute; right: 36px; bottom: 26px; text-align: right; color: var(--soft); font-size: 18px; } #others b { color: var(--foam); display: block; }
+.port { position: absolute; left: 0; top: 0; width: 190px; line-height: 1.25; }
+.port.right { text-align: left; } .port.leftside { text-align: right; }
+.port b { font-size: 21px; font-weight: 800; }
+.speed { font-size: 33px; font-weight: 800; font-stretch: 80%; letter-spacing: -.03em; white-space: nowrap; }
+.speed small { font-size: 18px; letter-spacing: 0; font-weight: 600; } .port p:last-child { font-size: 17px; color: var(--soft); }
+.result { position: absolute; left: 50%; bottom: 30px; transform: translateX(-50%); text-align: center; visibility: hidden; font-size: 21px; white-space: nowrap; }
+.result b { display: block; font-size: 54px; line-height: 1.15; font-stretch: 80%; font-weight: 800; letter-spacing: -.02em; }
+.result.on { visibility: visible; animation: show .5s ease-out both; }
+@keyframes show { from { opacity: 0; } }
+@media (max-width: 820px) { body { min-height: 900px; } .top { flex-wrap: wrap; left: 16px; right: 16px; } .file { top: 130px; left: 16px; right: 16px; } .total { left: 16px; } .percent { font-size: 84px; } #others { display: none; } .port { width: 120px; } .speed { font-size: 23px; } .result { bottom: 190px; } .result b { font-size: 27px; } }
+@media (prefers-reduced-motion: reduce) { .result.on { animation: none; } }
+</style>
+</head>
+<body>
+<canvas aria-hidden="true"></canvas>
+<header class="top"><span class="mark">Splice</span><span class="tag">Prototype, simulated data</span><button id="unplug">Unplug Pixel 8</button><button id="restart">Restart</button></header>
+<main>
+  <section class="file"><h1 id="file"></h1><p id="state" role="status"></p></section>
+  <div id="ports"></div>
+  <section class="total"><p class="percent"><span id="percent">0</span><small>%</small></p><p class="amount" id="amount"></p><p class="left" id="left"></p></section>
+  <p class="result" id="result"><b>SHA-256 matches</b><span id="result-text"></span></p>
+</main>
+<p id="others"></p>
+<script src="sim.js"></script>
+<script>
+"use strict";
+const $ = (s) => document.querySelector(s);
+const canvas = $("canvas");
+// Top, right side and left side of a block, for each network.
+const LAND = [["#ff8362", "#c94f33", "#e0643f"], ["#ffd24a", "#c8940f", "#e3b02a"], ["#74e3bc", "#2f9c7b", "#4cbc97"], ["#f3a6d8", "#b45f97", "#d281b7"], ["#c9d66b", "#849224", "#a7b545"]];
+const ONE = ["#ffffff", "#6f9fb9", "#a9cadb"];
+const FLAT = .6, SQUARE = Math.sqrt(3), HEIGHT = 24, STEP = 33, PARCEL = MB;
+let W = 0, H = 0, ratio = 1, plots = [], order = [], ports = [], R = 40, center = { x: 0, y: 0 }, shallow = null;
+let plotOf = [], live = null, clock = 0, born = 0, finishedAt = null, parcels = [], splashes = [], notice = null;
+let index = new Map(), owed = new Map(), next = new Map();
+
+const ctx = fitCanvas(canvas, (w, h, r) => { W = w; H = h; ratio = r; if (live) { shape(); placePorts(); } });
+
+/** Choose the plots nearest to the middle. Their number is piece_count, so land area is file size. */
+function shape() {
+  const count = Math.max(live.piece_count, 1), old = plots;
+  const narrow = W < 820;
+  center = narrow ? { x: W / 2, y: H * .5 } : { x: W * .545, y: H * .5 };
+  const wide = narrow ? .95 : 1.32, height = narrow ? W * .62 : Math.min(H * .74, W * .46);
+  R = Math.sqrt(Math.PI / 4 * height * height * wide / (2.6 * count));
+  const all = [], n = Math.ceil(Math.sqrt(count)) + 6;
+  for (let row = -n; row <= n; row++) for (let col = -n; col <= n; col++) {
+    const x = SQUARE * (col + (Math.abs(row) % 2) / 2), y = 1.5 * row, a = Math.atan2(y, x / wide);
+    all.push({ x, y, row, col, far: Math.hypot(x / wide, y) * (1 + .09 * Math.sin(3 * a + .6) + .05 * Math.sin(5 * a)) });
+  }
+  plots = all.sort((a, b) => a.far - b.far).slice(0, live.piece_count);
+  plots.forEach((p, i) => Object.assign(p, { piece: old[i]?.piece ?? null, z: old[i]?.z ?? 0, v: 0, back: old[i]?.back ?? null, white: old[i]?.white ?? 0 }));
+  plots.forEach((p) => { p.near = plots.filter((q) => q !== p && Math.hypot(p.x - q.x, p.y - q.y) < 1.9); });
+  measureDepth();
+  order = [...plots].sort((a, b) => a.y - b.y || a.x - b.x);
+  shallow = drawShallow();
+}
+/** How many steps a plot is from the coast. The finished mountain is higher further inland. */
+function measureDepth() {
+  let edge = plots.filter((p) => p.near.length < 6), depth = 0;
+  plots.forEach((p) => { p.depth = null; });
+  while (edge.length) {
+    edge.forEach((p) => { p.depth = depth; });
+    edge = [...new Set(edge.flatMap((p) => p.near))].filter((p) => p.depth === null); depth++;
+  }
+}
+const screen = (p, z = 0) => ({ x: center.x + p.x * R, y: center.y + p.y * R * FLAT - z });
+
+function drawShallow() {
+  const c = document.createElement("canvas"); c.width = W * ratio; c.height = H * ratio;
+  const g = c.getContext("2d"); g.scale(ratio, ratio);
+  [["#125680", 2.9], ["#17638f", 2.15], ["#1d729f", 1.5]].forEach(([color, size]) => {
+    g.fillStyle = color; g.beginPath();
+    for (const p of plots) { const s = screen(p); g.moveTo(s.x + R * size, s.y); g.ellipse(s.x, s.y, R * size, R * size * FLAT, 0, 0, 7); }
+    g.fill();
+  });
+  return c;
+}
+
+/** Networks stand around the coast; the lower left stays free for the total. */
+function placePorts() {
+  const count = live.networks.length, box = $("#ports");
+  ports = live.networks.map((n, i) => {
+    const angle = (count === 1 ? 205 : 205 + 188 * i / (count - 1)) * Math.PI / 180;
+    const x = clamp(center.x + Math.cos(angle) * W * .345, W < 820 ? 60 : 240, W - (W < 820 ? 60 : 250));
+    const y = clamp(center.y + Math.sin(angle) * H * .4, W < 820 ? 270 : 128, H - 150);
+    return { id: n.id, x, y, plane: { x: (x - center.x) / R, y: (y - center.y) / R / FLAT } };
+  });
+  box.innerHTML = live.networks.map(() => `<div class="port"><b></b><p class="speed"></p><p></p></div>`).join("");
+  ports.forEach((p, i) => {
+    const e = box.children[i], left = p.x < center.x;
+    e.classList.add(left ? "leftside" : "right");
+    e.style.transform = W < 820 ? `translate(${p.x - 60}px, ${p.y + 22}px)` : `translate(${left ? p.x - 228 : p.x + 40}px, ${p.y - 40}px)`;
+    e.children[0].textContent = live.networks[i].label;
+  });
+}
+const portOf = (id) => ports[index.get(id)];
+const landOf = (id) => LAND[(index.get(id) ?? 0) % LAND.length];
+
+/** A network settles the free plot nearest to its own port, so its land stays together. */
+function settle(piece, network) {
+  if (plotOf[piece] !== undefined) return;
+  const port = portOf(network)?.plane ?? { x: 0, y: 0 };
+  let best = null, least = Infinity;
+  for (const p of plots) {
+    if (p.piece !== null) continue;
+    const mine = p.near.filter((q) => q.piece !== null && live.map[q.piece].network === network).length;
+    const cost = Math.hypot(p.x - port.x, p.y - port.y) - mine * .35;
+    if (cost < least) { best = p; least = cost; }
+  }
+  best.piece = piece; best.back = null; plotOf[piece] = best;
+}
+
+function hexagon(x, y, r) {
+  ctx.beginPath();
+  for (let k = 0; k < 6; k++) { const a = (30 + 60 * k) * Math.PI / 180; ctx.lineTo(x + Math.cos(a) * r, y + Math.sin(a) * r * FLAT); }
+  ctx.closePath();
+}
+function block(x, y, r, z, [top, right, left]) {
+  const dx = r * SQUARE / 2, dy = r / 2 * FLAT, down = r * FLAT;
+  ctx.fillStyle = left; ctx.beginPath(); ctx.moveTo(x - dx, y - z + dy); ctx.lineTo(x, y - z + down); ctx.lineTo(x, y + down); ctx.lineTo(x - dx, y + dy); ctx.fill();
+  ctx.fillStyle = right; ctx.beginPath(); ctx.moveTo(x + dx, y - z + dy); ctx.lineTo(x, y - z + down); ctx.lineTo(x, y + down); ctx.lineTo(x + dx, y + dy); ctx.fill();
+  ctx.fillStyle = top; hexagon(x, y - z, r); ctx.fill();
+}
+
+function draw(dt, time, model) {
+  clock = time; const d = model.main; if (!W) return;
+  ctx.clearRect(0, 0, W, H);
+  writeText(d, model);
+  if (shallow && d.map.length) { ctx.globalAlpha = calm.matches ? 1 : clamp((clock - born) / .8); ctx.drawImage(shallow, 0, 0, W, H); ctx.globalAlpha = 1; }
+  if (d.map.length) drawLand(d, dt); else if (d.state === "checking") drawSearch();
+  if (d.state === "downloading") sendParcels(d, dt);
+  drawParcels(d); drawPorts(d);
+  if (finishedAt !== null) {
+    drawFlag();
+    // The words come together with the flag, not before it.
+    if (clock > finishedAt + (calm.matches ? 0 : 1.5)) $("#result").classList.add("on");
+  }
+}
+
+/** While the link is checked there is no size, so there is only an empty place in the sea. */
+function drawSearch() {
+  ctx.strokeStyle = "#bfdcea"; ctx.lineWidth = 2; ctx.setLineDash([4, 12]);
+  ctx.beginPath(); ctx.ellipse(center.x, center.y, H * .4, H * .4 * FLAT, 0, 0, 7); ctx.stroke(); ctx.setLineDash([]);
+}
+
+function drawLand(d, dt) {
+  const verified = d.state === "completed" ? 1 : (d.verified_bytes ?? 0) / (d.total_bytes || 1);
+  for (const p of order) {
+    const piece = p.piece === null ? null : d.map[p.piece], s = screen(p);
+    const age = calm.matches ? 9 : clock - born - p.far * .1, up = easeOut(age / .55);
+    if (up <= 0) continue;
+    const state = piece?.state ?? WAITING, checked = piece && p.piece / d.map.length < verified;
+    let goal = state === DONE ? HEIGHT : state === SAVING ? 12 : state === FETCHING ? 6 : 0;
+    if (finishedAt !== null && clock > finishedAt + (calm.matches ? 0 : .25 + p.depth * .16)) goal = HEIGHT + p.depth * STEP;
+    if (calm.matches) p.z = goal;
+    else { p.v += ((goal - p.z) * 150 - p.v * 13) * dt; p.z += p.v * dt; }
+    p.white = calm.matches ? Number(checked) : p.white + ((checked ? 1 : 0) - p.white) * (1 - Math.exp(-dt * 9));
+    if (state === WAITING) {
+      ctx.globalAlpha = up; const y = s.y + (1 - up) * 46;
+      ctx.fillStyle = "#2f8bb8"; hexagon(s.x, y, R * .9 * up); ctx.fill();
+      ctx.lineWidth = p.back ? 4 : 1.5; ctx.strokeStyle = p.back ?? "#7fc0de"; if (p.back) ctx.setLineDash([8, 6]); ctx.stroke(); ctx.setLineDash([]); ctx.globalAlpha = 1;
+      continue;
+    }
+    const colors = p.white > .5 ? ONE : landOf(piece.network), size = finishedAt !== null ? R * 1.005 : R * .94;
+    if (state !== DONE) { // under construction: outline and pulse, but no invented progress
+      const speed = (d.networks.find((n) => n.id === piece.network)?.speed ?? 0) / MB, beat = calm.matches ? .5 : (clock * (.35 + speed * .16) + p.x) % 1;
+      block(s.x, s.y, size, p.z, colors.map((c) => c + "73"));
+      ctx.strokeStyle = colors[0]; ctx.lineWidth = 3; hexagon(s.x, s.y - p.z, size); ctx.stroke();
+      ctx.globalAlpha = 1 - beat; hexagon(s.x, s.y - p.z, size * beat); ctx.stroke(); ctx.globalAlpha = 1;
+    } else block(s.x, s.y, size, Math.max(0, p.z), p.white > .5 ? shade(p) : colors);
+  }
+  if (d.state === "downloading") nameLand(d);
+}
+/** Lower ground is a little darker, so the mountain keeps its form in white. */
+function shade(p) {
+  if (finishedAt === null) return ONE;
+  const t = clamp((p.z - HEIGHT) / (STEP * 4)), c = (a, b) => Math.round(mix(a, b, t));
+  return [`rgb(${c(214, 255)},${c(235, 255)},${c(243, 255)})`, `rgb(${c(74, 126)},${c(130, 172)},${c(162, 196)})`, `rgb(${c(128, 178)},${c(178, 210)},${c(203, 226)})`];
+}
+function nameLand(d) {
+  ctx.textAlign = "center"; ctx.textBaseline = "middle"; ctx.fillStyle = "#0a3553"; ctx.font = `800 ${Math.round(R * .82)}px Martian`;
+  for (const n of d.networks) {
+    const mine = plots.filter((p) => p.piece !== null && d.map[p.piece].state === DONE && d.map[p.piece].network === n.id);
+    if (mine.length < 5) continue;
+    const mx = mine.reduce((s, p) => s + p.x, 0) / mine.length, my = mine.reduce((s, p) => s + p.y, 0) / mine.length;
+    // Stand on the network's own plot that is nearest to the middle of its land.
+    const at = mine.reduce((a, b) => (Math.hypot(a.x - mx, a.y - my) < Math.hypot(b.x - mx, b.y - my) ? a : b)), s = screen(at, HEIGHT);
+    ctx.fillText(`${Math.round(n.saved_bytes / d.total_bytes * 100)}%`, s.x, s.y + 2);
+  }
+}
+
+/** One parcel is 1 MB, so more parcels in the air mean more speed. */
+function sendParcels(d, dt) {
+  if (calm.matches) return;
+  for (const n of d.networks) {
+    const goals = d.map.flatMap((p, i) => (p.state === FETCHING && p.network === n.id && plotOf[i] ? [plotOf[i]] : []));
+    if (!goals.length) continue;
+    let due = (owed.get(n.id) ?? 0) + n.speed * dt / PARCEL;
+    for (; due >= 1; due--) { const turn = (next.get(n.id) ?? 0) + 1; next.set(n.id, turn); parcels.push({ network: n.id, to: goals[turn % goals.length], at: clock }); }
+    owed.set(n.id, due);
+  }
+}
+const FLIGHT = 1.15;
+function flight(p, t) {
+  const from = portOf(p.network), to = screen(p.to, 8), far = Math.hypot(to.x - from.x, to.y - from.y);
+  return { x: mix(from.x, to.x, t), ground: mix(from.y, to.y, t), z: 4 * t * (1 - t) * (60 + far * .22) };
+}
+function drawParcels() {
+  parcels = parcels.filter((p) => clock - p.at < FLIGHT && !p.lost);
+  for (const p of parcels) {
+    const f = flight(p, (clock - p.at) / FLIGHT);
+    ctx.fillStyle = "#0a355350"; ctx.beginPath(); ctx.ellipse(f.x, f.ground, 9, 5, 0, 0, 7); ctx.fill();
+  }
+  for (const p of parcels) { const f = flight(p, (clock - p.at) / FLIGHT); block(f.x, f.ground - f.z, 12, 9, landOf(p.network)); }
+  splashes = splashes.filter((s) => clock - s.at < 1.6);
+  for (const s of splashes) {
+    const t = clock - s.at, fall = Math.min(.55, Math.sqrt(s.z / 900));
+    if (t < fall) block(s.x, s.ground - s.z + 900 * t * t, 12, 9, landOf(s.network));
+    else { const r = (t - fall) * 52; ctx.globalAlpha = clamp(1 - (t - fall)); ctx.strokeStyle = "#f3fafc"; ctx.lineWidth = 3; ctx.beginPath(); ctx.ellipse(s.x, s.ground, r, r * FLAT, 0, 0, 7); ctx.stroke(); ctx.globalAlpha = 1; }
+  }
+}
+function drawPorts(d) {
+  if (d.state === "completed") return;
+  for (const n of d.networks) {
+    const p = portOf(n.id); if (!p) continue;
+    const away = n.status === "disconnected";
+    block(p.x, p.y + 6, 27, away ? 2 : 15, away ? ["#4d7f9c", "#2b5a77", "#376985"] : landOf(n.id));
+    if (away) { ctx.strokeStyle = "#f3fafc"; ctx.lineWidth = 5; ctx.lineCap = "round"; ctx.beginPath(); ctx.moveTo(p.x - 9, p.y - 2); ctx.lineTo(p.x + 9, p.y + 10); ctx.moveTo(p.x + 9, p.y - 2); ctx.lineTo(p.x - 9, p.y + 10); ctx.stroke(); }
+  }
+}
+/** The flag is planted only after the checksum matched. */
+function drawFlag() {
+  const top = plots.reduce((a, b) => (b.depth > a.depth || (b.depth === a.depth && b.far < a.far) ? b : a));
+  const t = calm.matches ? 1 : easeOut((clock - finishedAt - .55 - top.depth * .16) / .45); if (t <= 0) return;
+  const s = screen(top, top.z), h = 128 * t, w = 112 * t;
+  ctx.strokeStyle = "#0a3553"; ctx.lineWidth = 6; ctx.lineCap = "round"; ctx.beginPath(); ctx.moveTo(s.x, s.y); ctx.lineTo(s.x, s.y - h); ctx.stroke();
+  ctx.fillStyle = "#ffd24a"; ctx.fillRect(s.x + 3, s.y - h, w, 72 * t);
+  ctx.strokeStyle = "#0a3553"; ctx.lineWidth = 11 * t; ctx.lineJoin = "round"; ctx.beginPath(); ctx.moveTo(s.x + 3 + w * .3, s.y - h + 37 * t); ctx.lineTo(s.x + 3 + w * .45, s.y - h + 53 * t); ctx.lineTo(s.x + 3 + w * .72, s.y - h + 19 * t); ctx.stroke();
+}
+
+function writeText(d, model) {
+  setText($("#percent"), String(percent(d)));
+  setText($("#amount"), d.total_bytes ? `${inMB(d.done_bytes)} of ${inMB(d.total_bytes)} MB` : "Size not known yet");
+  setText($("#left"), d.state === "downloading" ? `${inMB(d.speed, 1)} MB/s, ${about(model.secondsLeft())}` : "");
+  const words = { checking: "Checking the link on every network", downloading: "One block of land is one piece of the file. Each parcel is 1 MB.", verifying: `All pieces are here. ${Math.round((d.verified_bytes ?? 0) / d.total_bytes * 100)}% checked`, completed: "Finished. Saved in Downloads" };
+  setText($("#state"), notice && clock < notice.until && d.state === "downloading" ? notice.text : words[d.state]);
+  d.networks.forEach((n, i) => {
+    const e = $("#ports").children[i]; if (!e) return;
+    const over = ["verifying", "completed"].includes(d.state);
+    const text = over ? `${Math.round(n.saved_bytes / d.total_bytes * 100)}% <small>of the file</small>` : n.status === "disconnected" ? "Unplugged" : n.status === "checking" ? "Checking" : `${inMB(n.speed, 1)} <small>MB/s</small>`;
+    if (e.dataset.speed !== text) { e.dataset.speed = text; e.children[1].innerHTML = text; }
+    setText(e.children[2], `${n.type}, ${inMB(n.saved_bytes)} MB`);
+  });
+}
+
+startPrototype({
+  onReset(d) {
+    live = d; plots = []; order = []; plotOf = []; parcels = []; splashes = []; shallow = null; finishedAt = null; notice = null; owed.clear();
+    index = new Map(d.networks.map((n, i) => [n.id, i]));
+    setText($("#file"), d.name); $("#result").classList.remove("on");
+    $("#others").innerHTML = "<b>fedora-workstation-43.iso</b>Paused at 61%, 1480 of 2410 MB";
+    if (W) { shape(); placePorts(); }
+  },
+  onPieces() { born = clock; plots = []; plotOf = []; shape(); placePorts(); },
+  onPiece(i, now, before) {
+    if (now.state === WAITING) { const p = plotOf[i]; if (p) { p.back = landOf(before.network)[0]; p.piece = null; } delete plotOf[i]; return; }
+    settle(i, now.network);
+    if (now.state === DONE && !calm.matches) plotOf[i].near.forEach((q) => { q.v -= 60; }); // neighbours feel it
+  },
+  onNetwork(n) {
+    if (n.status !== "disconnected") return;
+    for (const p of parcels) if (p.network === n.id) { splashes.push({ ...flight(p, (clock - p.at) / FLIGHT), at: clock, network: n.id }); p.lost = true; }
+    notice = { until: clock + 7, text: `${n.label} was unplugged. Its unfinished land is free again for the other networks.` };
+  },
+  onState(state) {
+    if (state !== "completed") return;
+    finishedAt = clock; $("#result-text").textContent = `One file of ${inMB(live.total_bytes)} MB from ${live.networks.filter((n) => n.saved_bytes).length} networks`;
+  },
+}, draw);
+</script>
+</body>
+</html>

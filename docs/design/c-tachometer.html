@@ -1,0 +1,192 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Splice prototype C: Tachometer</title>
+<style>
+@font-face { font-family: Shoulders; src: url(fonts/big-shoulders.woff2) format("woff2"); font-weight: 100 900; }
+@font-face { font-family: Saira; src: url(fonts/saira.woff2) format("woff2"); font-weight: 100 900; font-stretch: 50% 125%; }
+:root { --green: #0d4030; --dark: #08291f; --ivory: #f4f3ea; --soft: #a9c4b6; }
+* { box-sizing: border-box; margin: 0; }
+body { background: var(--green); color: var(--ivory); font: 500 20px/1.3 Saira, sans-serif; height: 100vh; min-height: 640px; position: relative; overflow: hidden; }
+canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
+.top { position: absolute; inset: 20px 36px auto; display: flex; align-items: center; gap: 12px; }
+.mark { font: 900 32px/1 Shoulders, sans-serif; }
+h1 { font-size: 23px; font-weight: 600; font-stretch: 85%; margin: 3px auto 0 14px; overflow-wrap: anywhere; }
+.tag { font-size: 16px; color: var(--soft); border-bottom: 2px dotted var(--soft); }
+button { font: 600 17px Saira, sans-serif; font-stretch: 85%; color: var(--ivory); background: var(--dark); border: 0; padding: 10px 16px; cursor: pointer; border-radius: 2px; }
+button:hover { background: var(--ivory); color: var(--dark); } button:disabled { opacity: .4; pointer-events: none; } button:focus-visible { outline: 3px solid var(--ivory); outline-offset: 3px; }
+.huge { position: absolute; font: 800 190px/.8 Shoulders, sans-serif; letter-spacing: -.01em; font-variant-numeric: tabular-nums; }
+.huge small { font-size: .4em; font-weight: 700; margin-left: .06em; }
+.progress { position: absolute; left: 36px; bottom: 34px; width: 330px; } .progress .huge { position: static; }
+.amount { font-size: 24px; font-weight: 600; margin-top: 22px; } .left { color: var(--soft); min-height: 1.3em; }
+#speed { left: 50%; transform: translateX(-50%); text-align: center; }
+#speed span { display: block; } #speed small { display: block; font: 500 24px/1 Saira, sans-serif; margin: 22px 0 0; color: var(--soft); letter-spacing: 0; }
+#speed.word { font-size: min(12.6vh, 7.9vw); color: var(--green); } #speed.word small { color: var(--green); font-size: 26px; font-weight: 600; }
+#networks { position: absolute; right: 36px; bottom: 30px; width: 318px; list-style: none; padding: 0; }
+#networks li { display: grid; grid-template-columns: 1fr auto; border-top: 2px solid #ffffff2e; padding: 12px 0 10px; column-gap: 12px; }
+#networks b { font-weight: 700; font-size: 22px; display: flex; align-items: center; gap: 10px; } #networks i { width: 20px; height: 20px; }
+#networks p { color: var(--soft); font-size: 17px; font-stretch: 85%; }
+#networks strong { grid-row: 1 / 3; grid-column: 2; font: 800 60px/1 Shoulders, sans-serif; align-self: center; font-variant-numeric: tabular-nums; } #networks strong.word { font-size: 30px; } #networks p { white-space: nowrap; }
+#state { position: absolute; left: 36px; top: 196px; max-width: 290px; font-size: 22px; line-height: 1.3; }
+#others { position: absolute; left: 50%; bottom: 24px; transform: translateX(-50%); color: var(--soft); font-size: 18px; white-space: nowrap; } #others b { color: var(--ivory); font-weight: 600; margin-right: 10px; }
+@media (max-width: 1000px) { body { min-height: 1050px; height: auto; } .top { flex-wrap: wrap; } .progress { bottom: 330px; } .huge { font-size: 110px; } #networks { left: 36px; width: auto; } #state { top: 250px; } }
+</style>
+</head>
+<body>
+<canvas aria-hidden="true"></canvas>
+<header class="top"><span class="mark">Splice</span><h1 id="file"></h1><span class="tag">Prototype, simulated data</span><button id="unplug">Unplug Pixel 8</button><button id="restart">Restart</button></header>
+<main>
+  <p id="state" role="status"></p>
+  <p class="huge" id="speed"><span id="speed-number"></span><small id="speed-unit"></small></p>
+  <section class="progress"><p class="huge"><span id="percent">0</span><small>%</small></p><p class="amount" id="amount"></p><p class="left" id="left"></p></section>
+  <ul id="networks"></ul>
+  <p id="others"><b>fedora-workstation-43.iso</b>Paused at 61%</p>
+</main>
+<script src="sim.js"></script>
+<script>
+"use strict";
+const $ = (s) => document.querySelector(s);
+const canvas = $("canvas"), IVORY = "#f4f3ea", DARK = "#08291f", GREEN = "#0d4030";
+const COLORS = ["#ffc72c", "#ff6a3d", "#8ed1f5", "#e9a6c9", "#b9d95f"];
+const FROM = 150 * Math.PI / 180, SWEEP = 240 * Math.PI / 180;
+let W = 0, H = 0, live = null, clock = 0, born = 0, finishedAt = null, notice = null, seen = [], back = [];
+let needle = 0, scale = 12, shown = new Map(), index = new Map(), falling = [], checked = 0;
+const ctx = fitCanvas(canvas, (w, h) => { W = w; H = h; });
+const SCALES = [12, 24, 60, 120, 240, 600, 1200];
+const colorOf = (id) => COLORS[(index.get(id) ?? 0) % COLORS.length];
+const dial = () => (W < 1000 ? { x: W / 2, y: 460, r: Math.min(W * .43, 230) } : { x: W / 2, y: H * .655, r: Math.min(H * .375, W * .235) });
+const angle = (t) => FROM + SWEEP * clamp(t);
+
+function draw(dt, time, model) {
+  clock = time; const d = model.main; if (!W) return;
+  ctx.clearRect(0, 0, W, H);
+  drawStrip(d, dt); drawDial(d, dt); writeText(d, model);
+}
+
+/** The file from its first byte to its last, right across the screen. */
+function drawStrip(d, dt) {
+  const x0 = 36, width = W - 72, y = W < 1000 ? 140 : 84, h = 88, count = d.map.length;
+  ctx.fillStyle = DARK; ctx.fillRect(0, y - 8, W, h + 16);
+  if (!count) return;
+  const cell = width / count, goal = d.state === "completed" ? 1 : (d.verified_bytes ?? 0) / d.total_bytes;
+  checked += (goal - checked) * (calm.matches ? 1 : 1 - Math.exp(-dt * 8)); if (goal === 1 && checked > .999) checked = 1;
+  for (let i = 0; i < count; i++) {
+    const p = d.map[i], x = x0 + i * cell, w = Math.max(1, cell - 2.5), age = calm.matches ? 9 : clock - born - i / count * .8;
+    if (age <= 0) continue;
+    const grow = easeOut(age / .35);
+    if (i / count < checked) { chequer(i, x, y, cell, h); continue; }
+    ctx.fillStyle = "#2b6350"; ctx.fillRect(x, y + h / 2 - h / 2 * grow, w, h * grow);
+    if (p.state === WAITING) { if (back[i]) { ctx.strokeStyle = back[i]; ctx.lineWidth = 3; ctx.strokeRect(x + 1.5, y + 1.5, w - 3, h - 3); } continue; }
+    ctx.fillStyle = colorOf(p.network);
+    if (p.state === DONE) { const t = calm.matches ? 1 : easeOut((clock - (seen[i] ?? -9)) / .3); ctx.fillRect(x, y + h * (1 - t), w, h * t); if (t < 1) { ctx.fillStyle = IVORY; ctx.fillRect(x, y + h * (1 - t), w, 5); } }
+    else { // being fetched: a mark runs up at the speed of its network
+      const speed = (d.networks.find((n) => n.id === p.network)?.speed ?? 0) / MB, run = calm.matches ? .5 : (clock * (.25 + speed * .3) + i * .37) % 1;
+      ctx.globalAlpha = .35; ctx.fillRect(x, y, w, h); ctx.globalAlpha = 1; ctx.fillRect(x, y + (h - 14) * (1 - run), w, 14);
+    }
+  }
+}
+/** The finish flag. Every column that the checksum has read turns into ivory and dark squares. */
+function chequer(i, x, y, cell, h) {
+  const rows = Math.max(2, Math.round(h / cell / 2) * 2), size = h / rows;
+  for (let r = 0; r < rows; r++) { ctx.fillStyle = (i + r) % 2 ? IVORY : DARK; ctx.fillRect(x, y + r * size, cell + .5, size + .5); }
+}
+
+/** One speed scale. The networks lie end to end, and the needle stands at their sum. */
+function drawDial(d, dt) {
+  const { x, y, r } = dial(), checking = d.state === "verifying" || d.state === "completed", width = r * .15;
+  ctx.lineCap = "butt"; ctx.textAlign = "center"; ctx.textBaseline = "middle";
+  ctx.strokeStyle = DARK; ctx.lineWidth = width; ctx.beginPath(); ctx.arc(x, y, r - width / 2 - 14, FROM, FROM + SWEEP); ctx.stroke();
+  // The scale grows with the networks. It never shrinks, so a falling needle means less speed.
+  const total = d.speed / MB; if (total > scale * .95) scale = SCALES.find((s) => s * .95 >= total) ?? SCALES.at(-1);
+  const top = checking ? 100 : scale, major = checking ? 10 : scale / 6, minor = checking ? 2 : scale / 24;
+  for (let v = 0; v <= top + .001; v += minor) {
+    const big = Math.abs(v / major - Math.round(v / major)) < .01, a = angle(v / top);
+    ctx.strokeStyle = big ? IVORY : "#7fa292"; ctx.lineWidth = big ? 4 : 1.5;
+    ctx.beginPath(); ctx.moveTo(x + Math.cos(a) * r, y + Math.sin(a) * r); ctx.lineTo(x + Math.cos(a) * (r - (big ? 14 : 9)), y + Math.sin(a) * (r - (big ? 14 : 9))); ctx.stroke();
+    if (big && finishedAt === null) { ctx.fillStyle = IVORY; ctx.font = `700 ${Math.round(r * .115)}px Shoulders`; ctx.fillText(String(Math.round(v)), x + Math.cos(a) * (r + 24), y + Math.sin(a) * (r + 24)); }
+  }
+  const mid = r - width / 2 - 14; let sum = 0;
+  if (!checking) for (const n of d.networks) {
+    const now = calm.matches ? n.speed : (shown.get(n.id) ?? 0) + (n.speed - (shown.get(n.id) ?? 0)) * (1 - Math.exp(-dt * 6)); shown.set(n.id, now);
+    const from = sum / MB / scale; sum += now; const to = sum / MB / scale;
+    if (to - from < .002) continue;
+    ctx.strokeStyle = colorOf(n.id); ctx.lineWidth = width; ctx.beginPath(); ctx.arc(x, y, mid, angle(from) + .006, Math.max(angle(from) + .006, angle(to) - .006)); ctx.stroke();
+    // Marks run along the arc at the speed of this network.
+    ctx.save(); ctx.strokeStyle = "#0000002e"; ctx.lineWidth = width; ctx.setLineDash([5, 21]); if (!calm.matches) spun.set(n.id, (spun.get(n.id) ?? 0) + now / MB * dt * 22); ctx.lineDashOffset = -(spun.get(n.id) ?? 0); ctx.stroke(); ctx.restore();
+  } else if (checked > 0) { ctx.strokeStyle = IVORY; ctx.lineWidth = width; ctx.beginPath(); ctx.arc(x, y, mid, FROM, angle(checked)); ctx.stroke(); }
+  falling = falling.filter((f) => clock - f.at < .9);
+  for (const f of falling) { // the lost part drops out of the dial
+    const t = clock - f.at; ctx.globalAlpha = 1 - clamp(t / .9); ctx.strokeStyle = f.color; ctx.lineWidth = width; ctx.beginPath(); ctx.arc(x + 50 * t, y + 620 * t * t, mid, angle(f.from), angle(f.to)); ctx.stroke(); ctx.globalAlpha = 1;
+  }
+  const goal = checking ? checked : clamp(sum / MB / scale);
+  // The needle stands exactly where the last network ends. The arcs are already smooth.
+  needle = goal;
+  if (finishedAt !== null) { drawMedal(x, y, r, mid, width); return; }
+  const a = angle(needle), inner = r * .5;
+  ctx.strokeStyle = IVORY; ctx.lineWidth = 9; ctx.lineCap = "round"; ctx.beginPath(); ctx.moveTo(x + Math.cos(a) * inner, y + Math.sin(a) * inner); ctx.lineTo(x + Math.cos(a) * (r - 4), y + Math.sin(a) * (r - 4)); ctx.stroke();
+}
+const spun = new Map();
+function medal(t) {
+  const from = dial(), k = easeOut(t / .5);
+  return W < 1000 ? from : { y: mix(from.y, H * .575, k), r: mix(from.r, H * .34, k) };
+}
+/** The match: the scale closes into a full chequered ring and its face lights up. */
+function drawMedal(x, y, r, mid, width) {
+  const t = calm.matches ? 1 : clock - finishedAt, open = easeOut(t / .45), close = easeOut((t - .1) / .7), parts = 72;
+  ctx.save(); ctx.beginPath(); ctx.rect(0, W < 1000 ? 236 : 180, W, H); ctx.clip(); // not over the strip
+  ctx.fillStyle = GREEN; ctx.beginPath(); ctx.arc(x, y, r + 60, 0, 7); ctx.globalAlpha = open; ctx.fill(); ctx.restore();
+  // A full ring is taller than the open scale, so it moves up and becomes a little smaller.
+  ({ y, r } = medal(t)); width = r * .15; mid = r - width / 2 - 14;
+  ctx.lineCap = "butt"; ctx.lineWidth = width / 2 + .5;
+  for (let k = 0; k < parts * close; k++) for (const row of [0, 1]) {
+    const a = FROM + SWEEP + k / parts * Math.PI * 2;
+    ctx.strokeStyle = (k + row) % 2 ? IVORY : DARK; ctx.beginPath(); ctx.arc(x, y, mid + (row - .5) * width / 2, a, a + Math.PI * 2 / parts + .003); ctx.stroke();
+  }
+  ctx.fillStyle = IVORY; ctx.beginPath(); ctx.arc(x, y, (mid - width / 2) * open, 0, 7); ctx.fill();
+}
+
+function writeText(d, model) {
+  const box = $("#speed"), done = d.state === "completed" && checked === 1;
+  if (done && finishedAt === null) finishedAt = clock;
+  const { y, r } = finishedAt === null ? dial() : medal(calm.matches ? 1 : clock - finishedAt);
+  box.style.top = `${y - r * (done ? .24 : .27)}px`; box.classList.toggle("word", done);
+  const verifying = d.state === "verifying" || (d.state === "completed" && !done);
+  setText($("#speed-number"), done ? "Matches" : verifying ? String(Math.round(checked * 100)) : inMB(d.speed, 1));
+  setText($("#speed-unit"), done ? "SHA-256 checksum" : verifying ? "% checked" : "MB/s together");
+  setText($("#percent"), String(percent(d)));
+  setText($("#amount"), d.total_bytes ? `${inMB(d.done_bytes)} of ${inMB(d.total_bytes)} MB` : "Size not known yet");
+  setText($("#left"), d.state === "downloading" ? about(model.secondsLeft()) : d.state === "completed" ? "Saved in Downloads" : "");
+  const words = { checking: "Checking the link on every network", downloading: "", verifying: "All pieces are here. Checking the file", completed: "Finished" };
+  setText($("#state"), notice && clock < notice.until && d.state === "downloading" ? notice.text : words[d.state]);
+  d.networks.forEach((n, i) => {
+    const li = $("#networks").children[i]; if (!li) return; const over = ["verifying", "completed"].includes(d.state), value = li.querySelector("strong");
+    const plain = over || n.status === "downloading"; value.classList.toggle("word", !plain);
+    setText(value, over ? `${Math.round(n.saved_bytes / d.total_bytes * 100)}%` : plain ? inMB(n.speed, 1) : n.status === "disconnected" ? "Unplugged" : "Checking");
+    setText(li.querySelector("p"), `${n.type}, ${inMB(n.saved_bytes)} MB saved`);
+  });
+}
+
+startPrototype({
+  onReset(d) {
+    live = d; seen = []; back = []; finishedAt = null; notice = null; needle = 0; scale = 12; checked = 0; falling = []; shown.clear();
+    index = new Map(d.networks.map((n, i) => [n.id, i])); setText($("#file"), d.name);
+    $("#networks").innerHTML = d.networks.map((n) => `<li><b><i style="background:${colorOf(n.id)}"></i><span></span></b><p></p><strong></strong></li>`).join("");
+    d.networks.forEach((n, i) => setText($("#networks").children[i].querySelector("span"), n.label));
+  },
+  onPieces() { born = clock; seen = []; back = []; },
+  onPiece(i, now, before) {
+    if (now.state === DONE) seen[i] = clock;
+    back[i] = now.state === WAITING ? colorOf(before.network) : null;
+  },
+  onNetwork(n) {
+    if (n.status !== "disconnected") return;
+    let from = 0; for (const m of live.networks) { if (m.id === n.id) break; from += shown.get(m.id) ?? 0; }
+    const size = shown.get(n.id) ?? 0; if (!calm.matches) falling.push({ at: clock, color: colorOf(n.id), from: from / MB / scale, to: (from + size) / MB / scale }); shown.set(n.id, 0);
+    notice = { until: clock + 7, text: `${n.label} was unplugged. Its unfinished pieces went back, and the others will fetch them.` };
+  },
+}, draw);
+</script>
+</body>
+</html>

@@ -1,0 +1,669 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Splice prototype A2: Loom, woven from the back</title>
+<style>
+@font-face { font-family: Bricolage; src: url(fonts/bricolage-grotesque.woff2) format("woff2"); font-weight: 200 800; font-stretch: 75% 100%; }
+@font-face { font-family: Atkinson; src: url(fonts/atkinson-hyperlegible-next.woff2) format("woff2"); font-weight: 200 800; }
+:root { --chalk: #f7f4ea; --soft: #d5dad3; --warn: #ffb52e; --bar: 50px; }
+* { box-sizing: border-box; margin: 0; }
+html, body { height: 100%; }
+body { background: #1a100a; color: var(--chalk); font: 500 calc(1.3vh + .56vw)/1.28 Atkinson, sans-serif; overflow: hidden; position: relative; min-width: 320px; min-height: 560px; }
+.layer { position: absolute; left: 0; top: 0; pointer-events: none; }
+#dark { inset: 0; background: #0a0502; opacity: 0; } #sun { opacity: 0; }
+.mark, h1, .percent, .speed, #verdict { font-family: Bricolage, sans-serif; font-stretch: 78%; }
+/* The slate: the script puts the box on the painted slate. Inside, every text is in normal flow, one below another,
+   so no text can cover another. Sizes follow the board (cqw, cqh). fitBoard() lowers --title, then --fit, on a short board. */
+#slate { position: absolute; container-type: size; display: flex; flex-direction: column; overflow: hidden auto; scrollbar-width: none; font-size: calc(var(--text, 1em) * var(--fit, 1)); }
+#slate > * { flex: none; }
+.mark { font-size: 1.5em; font-weight: 800; line-height: 1; }
+h1 { font-size: 1.1em; font-weight: 500; overflow-wrap: anywhere; line-height: 1.2; margin-top: .3em; color: var(--soft); }
+h1:focus-visible { outline: 2px solid var(--warn); outline-offset: 2px; }
+#fullname { position: absolute; z-index: 5; display: none; background: var(--chalk); color: #1a100a; padding: .5em .7em; overflow-wrap: anywhere; font-weight: 600; box-shadow: 0 6px 18px #000a; pointer-events: none; }
+#fullname.on { display: block; }
+#live, #result { margin-top: auto; padding-top: .7em; }
+.percent { font-size: calc(min(52cqw, 33cqh) * var(--fit, 1)); line-height: .86; font-weight: 800; letter-spacing: -.045em; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.percent small { font-size: .42em; letter-spacing: 0; margin-left: .16em; }
+.amount { font-size: 1.36em; font-weight: 700; margin-top: .6em; } .left { font-size: 1.04em; font-weight: 600; }
+#state { color: var(--soft); margin-top: .55em; min-height: 3.9em; }
+#result { display: none; visibility: hidden; }
+#verdict { display: block; font-size: calc(min(26.5cqw, 19cqh) * var(--title, 1) * var(--fit, 1)); line-height: 1; font-weight: 800; letter-spacing: -.03em; }
+#detail { font-size: 1.12em; margin-top: .5em; overflow-wrap: anywhere; }
+#result.on { visibility: visible; animation: say .5s ease-out both; }
+@keyframes say { from { opacity: 0; } }
+body.over #live { display: none; } body.over #result { display: block; }
+#result.bad { background: var(--warn); color: #221a08; margin-inline: -.45em; padding: .9em .7em 1em; } .bad #verdict { font-size: calc(min(23cqw, 19cqh) * var(--title, 1) * var(--fit, 1)); }
+h2 { font-size: 1.12em; font-weight: 700; margin-top: .75em; }
+#shares { list-style: none; padding: 0; margin-top: .2em; } #shares li { display: flex; gap: .5em; align-items: baseline; font-size: 1.08em; font-weight: 600; } #shares i { flex: none; width: .75em; height: .75em; border-radius: 50%; border: 1.5px solid #f7f4ea88; } #shares span { margin-left: auto; } .bad #shares, .bad h2 { display: none; }
+/* Names and speeds are painted on the upper beam of the loom. */
+.net { position: absolute; line-height: 1.05; white-space: nowrap; text-shadow: 0 2px 3px #1a0c03, 0 0 9px #1a0c03aa; }
+.net b { font-size: 1.12em; } .speed { font-size: 2.35em; font-weight: 700; line-height: .96; font-variant-numeric: tabular-nums; } .speed small { font-size: .5em; }
+.many .speed { font-size: 1.65em; } .many .net b { font-size: .92em; display: block; overflow: hidden; text-overflow: ellipsis; }
+/* A phone-width window: the slate hangs above the loom. */
+.narrow { --text: 15px; } .narrow .net { font-size: 13px; } .narrow .speed { font-size: 1.55em; } .narrow .many { font-size: 11px; } .narrow .many .net { font-size: 11px; } .narrow .many .speed { font-size: 1.3em; } .narrow .many .net b { font-size: 1em; }
+.narrow #state { min-height: 2.6em; } .narrow #bar { overflow-x: auto; scrollbar-width: thin; } .narrow #bar > * { flex: none; }
+body.close .frame, body.close #slate { opacity: 0; }
+#bar { position: absolute; left: 0; right: 0; bottom: 0; height: var(--bar); padding: 0 1.1vw; display: flex; align-items: center; gap: 5px; background: #150c07; color: #cfc3b4; font-size: 14px; white-space: nowrap; overflow: hidden; }
+#bar > span { margin-left: 5px; } #bar .tag { border: 1.5px dashed #8d7c69; padding: 3px 8px; margin: 0 4px 0 0; } #bar .codes { display: flex; gap: 2px; margin: 0; } #bar .rate { min-width: 52px; font-variant-numeric: tabular-nums; color: var(--chalk); }
+button { font: 600 14px Atkinson, sans-serif; color: var(--chalk); background: #40291a; border: 0; border-radius: 3px; padding: 8px; cursor: pointer; } .codes button { min-width: 25px; padding: 8px 3px; }
+button:hover { background: #684429; } button[aria-pressed=true] { background: var(--chalk); color: #1a100a; } button:disabled { opacity: .4; pointer-events: none; } button:focus-visible { outline: 3px solid var(--warn); outline-offset: -2px; }
+@media (prefers-reduced-motion: reduce) { #result.on { animation: none; } }
+</style>
+</head>
+<body>
+<canvas id="room" class="layer" aria-hidden="true"></canvas><canvas id="sun" class="layer" aria-hidden="true"></canvas><div id="dark" class="layer"></div>
+<main>
+  <section id="slate">
+    <p class="mark">Splice</p>
+    <h1 id="file"></h1>
+    <div id="live"><p class="percent"><span id="percent">0</span><small>%</small></p><p class="amount" id="amount"></p><p class="left" id="left"></p><p id="state" role="status"></p></div>
+    <div id="result" role="alert"><b id="verdict"></b><p id="detail"></p><h2>Who fetched it</h2><ul id="shares"></ul></div>
+  </section>
+  <div id="fullname" aria-hidden="true"></div>
+  <div id="frame" class="layer" style="inset:0"><div id="posts" class="frame layer"></div><div id="lower" class="frame layer"></div></div>
+  <div id="cloth" class="layer"></div>
+  <div id="upper" class="frame layer"><div id="networks"></div></div>
+  <div id="stage" class="layer"></div>
+</main>
+<footer id="bar"></footer>
+<script src="sim.js"></script><script src="stage.js"></script><script src="loom-art.js"></script><script src="loom-room.js"></script><script src="loom-bake.js"></script>
+
+<script type="x-shader" id="common">
+uniform vec2 uScene; uniform vec4 uLight; // lamp, sun, cold, time
+float hash(vec2 p) { p = fract(p * vec2(123.34, 456.21)); p += dot(p, p + 45.32); return fract(p.x * p.y); }
+float noise(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3. - 2. * f); return mix(mix(hash(i), hash(i + vec2(1, 0)), f.x), mix(hash(i + vec2(0, 1)), hash(i + 1.), f.x), f.y); }
+// Warm light that comes in low from the left. The sun is the light of a window with bars.
+bool front = false;
+vec3 key(vec2 p) {
+  float lampLight = front ? .88 : uLight.x, sunLight = front ? 1.1 : uLight.y;
+  vec2 q = p / uScene;
+  float rake = smoothstep(1.35, -.15, q.x + q.y * .22);
+  vec3 lamp = vec3(1., .79, .55) * (.42 + .75 * rake) * lampLight;
+  vec2 w = vec2(q.x + q.y * .30, q.y - q.x * .10);
+  float pane = smoothstep(.30, .36, w.x) * smoothstep(1.27, 1.17, w.x) * smoothstep(-.12, -.06, w.y) * smoothstep(.93, .85, w.y);
+  float bars = 1. - .5 * exp(-pow((w.x - .77) / .012, 2.)) - .4 * exp(-pow((w.y - .40) / .014, 2.));
+  return lamp + vec3(1., .74, .47) * sunLight * (.20 + pane * bars * 1.0);
+}
+vec3 fill() { return vec3(.31, .29, .31) * (1. - .25 * uLight.z); }
+vec3 finish(vec3 c) { c = c / (1. + .38 * c); c = mix(c, vec3(dot(c, vec3(.3, .6, .1))) * vec3(.86, .97, 1.1), uLight.z * .34); return sqrt(c); }
+</script>
+<script type="x-shader" id="camera">
+uniform vec2 uView; uniform vec3 uCam;
+vec4 place(vec2 p, float z) { vec2 q = (p - uCam.xy) * uCam.z / uView * 2.; return vec4(q.x, -q.y, z, 1.); }
+</script>
+<script type="x-shader" id="cloth-v">
+in vec2 aAt; out float vShade; out vec2 vUv; out vec2 vWorld; out vec3 vN; out vec3 vT; out vec3 vB;
+uniform int uBake; uniform float uTall; uniform vec4 uCloth; uniform float uTurn, uSway, uLoose, uBeat, uFell, uBulge; uniform vec4 uLight;
+const float PI = 3.14159265;
+vec3 shape(vec2 q) {
+  float X = (q.x - .5) * uCloth.z, Y = (q.y - .5) * uCloth.w;
+  // The top turns first and the turn runs down, so the heavy cloth twists.
+  float a = PI * smoothstep(0., 1., clamp(uTurn * 1.5 - .5 * (1. - q.y), 0., 1.)) + uSway * (1.2 - q.y) * .5;
+  // It bellies like a sail, sideways to its own surface, so it never becomes a line.
+  float belly = sin(a) * uCloth.z * (.20 * cos((q.x - .5) * PI) - .06 + .07 * sin((q.x - .5) * PI * 2. + q.y * 2.));
+  vec3 p = vec3(X * cos(a) - belly * sin(a), Y, X * sin(a) + belly * cos(a));
+  p.z += uBulge * 7. * sin(q.x * 6. + uLight.w * .7) * sin(q.y * 4. + uLight.w * .5);
+  p.y -= uBeat * 5. * exp(-pow((q.y - uFell) / .07, 2.));
+  // Wrong checksum: the right corner is lost, and the cloth hangs in heavy folds.
+  float s = q.x * q.x * q.y;
+  p.y -= uLoose * uCloth.w * (.24 * s + .05 * sin(q.x * PI) * q.y); p.x -= uLoose * uCloth.z * .07 * s;
+  p.z += uLoose * 26. * sin((q.x * 5.5 + q.y * 2.4) * PI + sin(uLight.w * .8) * .12) * (.25 + q.x);
+  return p;
+}
+void main() {
+  vUv = aAt; vShade = 1.;
+  if (uBake > 0) { // paint the flat cloth into a picture; 1: the back, 2: the front
+    float side = uBake == 2 ? -1. : 1.; vT = vec3(side, 0, 0); vB = vec3(0, 1, 0); vN = vec3(0, 0, side);
+    vWorld = uCloth.xy + vec2(side * (aAt.x - .5) * uCloth.z, -(aAt.y - .5) * uCloth.w);
+    gl_Position = vec4(aAt.x * 2. - 1., (aAt.y - .5) / uTall, 0., 1.); return;
+  }
+  vec3 p = shape(aAt); const float e = .004;
+  vT = normalize(shape(aAt + vec2(e, 0)) - p); vB = normalize(shape(aAt + vec2(0, e)) - p); vN = normalize(cross(vT, vB));
+  vec3 n = vN.z < 0. ? -vN : vN; vShade = clamp(dot(n, vec3(-.69, .40, .60)) / .60 + .12, .30, 1.45);
+  float far = 2600., s = far / (far - p.z); vWorld = vec2(uCloth.x + p.x * s, uCloth.y - p.y * s);
+  gl_Position = place(vWorld, -p.z / 3000.);
+}
+</script>
+<script type="x-shader" id="cloth-f">
+in vec2 vUv; in vec2 vWorld; in vec3 vN; in vec3 vT; in vec3 vB; out vec4 color;
+uniform sampler2D uBack, uFront; uniform vec2 uCount; uniform float uBorn, uFree, uLoose, uEdge, uDim; uniform int uBake;
+float pixels;
+// One crossing. rgb is the weft; the alpha byte is weave * 16 + (0 empty, 1 loose, 2 woven, 3 tie).
+vec4 texel(ivec2 c) {
+  if (c.x < 0 || c.y < 0 || c.x >= int(uCount.x) || c.y >= int(uCount.y)) return vec4(0);
+  return front ? texelFetch(uFront, ivec2(int(uCount.x) - 1 - c.x, c.y), 0) : texelFetch(uBack, c, 0);
+}
+int kind(vec4 t) { return int(t.a * 255. + .5); }
+// +1: the weft lies above the warp here. -1: below. 0: there is no weft.
+float over(ivec2 c, int k) {
+  int s = k & 15, w = k >> 4, i = c.x + 640, j = c.y + 640;
+  if (s == 0) return 0.;
+  if (s == 1) return j % 3 == 0 ? (((i + j / 3) & 1) == 0 ? 1. : -1.) : 0.;
+  if (s == 3) return ((i + j) & 1) == 0 ? 1. : -1.;
+  bool o = w == 1 ? (i + j) % 4 < 3 : w == 2 ? (i - j + 640) % 4 < 3 : w == 3 ? ((i % 16 < 8 ? i + j : j - i + 1280) % 4) < 3 : w == 4 ? (i * 2 + j) % 5 != 0
+    : w == 5 ? (((i >> 2) + j * 3) % 5) != 0 : w == 6 ? (abs(i % 12 - 6) + abs(j % 12 - 6)) % 4 < 3 : ((i + j) & 1) == 0;
+  return o ? 1. : -1.;
+}
+struct Hit { float h; float across; float along; float slope; float weft; vec4 t; };
+Hit yarn(vec2 p) {
+  p.y += uLoose * (noise(vec2(p.x * .09, floor(p.y) * .37)) - .5) * 2.6; p.x += uLoose * (noise(vec2(floor(p.x) * .4, p.y * .06)) - .5) * 1.6;
+  ivec2 c = ivec2(floor(p)); vec2 f = fract(p) - .5; ivec2 side = ivec2(f.x < 0. ? -1 : 1, f.y < 0. ? -1 : 1);
+  vec4 t = texel(c); int k = kind(t); float here = over(c, k);
+  ivec2 cx = c + ivec2(side.x, 0), cy = c + ivec2(0, side.y);
+  float nx = over(cx, kind(texel(cx))), ny = over(cy, kind(texel(cy)));
+  float ex = smoothstep(0., 1., abs(f.x)), ey = smoothstep(0., 1., abs(f.y));
+  float slub = noise(vec2(float(c.x) * 3.1, p.y * .16)) - .5, slubW = noise(vec2(p.x * .13, float(c.y) * 2.7)) - .5;
+  float packed = (k & 15) == 2 ? 1. : 0., rWarp = mix(.31, .43, packed) + slub * .07 - uLoose * .1, rWeft = mix(.36, .485, packed) + slubW * .07 - uLoose * .12;
+  Hit hit = Hit(-9., 0., 0., 0., 0., t);
+  if (abs(f.x) < rWarp) { float a = f.x / rWarp, lift = mix(-here, -ny, ey); hit = Hit(.36 * lift + .5 * sqrt(1. - a * a), a, p.y, .36 * (-ny + here) * float(side.y), 0., t); }
+  if (here != 0. && abs(f.y) < rWeft) { float a = f.y / rWeft, lift = mix(here, nx == 0. ? here : nx, ex), h = .36 * lift + .54 * sqrt(1. - a * a) + .03; if (h > hit.h) hit = Hit(h, a, p.x, nx == 0. ? 0. : .36 * (nx - here) * float(side.x), 1., t); }
+  return hit;
+}
+void main() {
+  front = uBake == 0 ? !gl_FrontFacing : uBake == 2; vec2 p = vUv * uCount;
+  pixels = 1. / max(length(vec2(dFdx(p.x), dFdy(p.x))), .0001); // size of one thread on the screen
+  float column = floor(p.x), fall = uBorn - column / uCount.x * .75 - hash(vec2(column, 3.)) * .12;
+  if (1.09 - vUv.y > smoothstep(0., .6, fall) * 1.19) discard; // Start: warp threads fall down one by one
+  float outside = max(-p.y, p.y - uCount.y);
+  if (uFree > 0. && outside > mix(9., 3.6 + 2.2 * hash(vec2(column, 1.)), uFree)) discard; // cut from the loom: a fringe stays
+  Hit hit = yarn(p); vec2 toLight = front ? vec2(.46, .22) : vec2(-.46, .22);
+  Hit wall = yarn(p + toLight); int state = kind(hit.t) & 15;
+  if (hit.h < -5.) {
+    if (state != 2) discard;
+    color = vec4(finish(vec3(.012)), 1.); return; // the dark between two threads
+  }
+  float detail = smoothstep(4.5, 15., pixels), hair = smoothstep(12., 34., pixels), across = asin(clamp(hit.across, -.98, .98)) / 1.57;
+  // Three plies are twisted into each thread, and single fibres lie on top.
+  float ply = sin(6.2831 * (hit.along * 1.15 + across * .62)), twist = hit.along * 1.15 + across * .62,
+    fibre = noise(vec2(hit.along * 2.2 - across * 2., twist * 26.)) * .55 + noise(vec2(hit.along * 5. + across * 3., twist * 61. + across * 9.)) * .45 - .5,
+    stray = smoothstep(.80, .90, noise(vec2(hit.along * 1.1 + across * 3.4 + 40., across * 13. + sin(hit.along * 2.) * 2.)));
+  float number = hit.weft > .5 ? floor(p.y) : column;
+  vec3 linen = vec3(.84, .81, .74), dye = hit.t.rgb;
+  vec3 warp = state == 0 && front ? linen : front ? mix(dye, linen, .05) : state == 2 ? mix(linen, dye, .80) : (kind(hit.t) >> 4) == 15 ? vec3(.42, .50, .58) : linen;
+  vec3 albedo = hit.weft > .5 ? dye : warp; albedo *= albedo;
+  albedo *= .9 + .2 * hash(vec2(number, hit.weft * 7. + 2.)) + .10 * (noise(vec2(hit.along * .35, number)) - .5);
+  albedo *= 1. + detail * .19 * ply + hair * (fibre * 1.35 + stray * .55);
+  vec3 T = front ? -vT : vT, N = front ? -vN : vN; float round_ = hit.across * .86;
+  vec3 bend = hit.weft > .5 ? vec3(-hit.slope * 1.3, round_, 1.) : vec3(round_, -hit.slope * 1.3, 1.);
+  bend.xy += detail * .28 * cos(6.2831 * (hit.along * 1.15 + across * .62)) * (hit.weft > .5 ? vec2(1., .5) : vec2(.5, 1.)) + hair * (fibre * .9 + stray * .4);
+  if (front) bend.x = -bend.x;
+  vec3 n = normalize(T * bend.x + vB * bend.y + N * bend.z), L = normalize(vec3(-.72, .42, .62));
+  float light = max(dot(n, L), 0.) * 1.45, shadow = 1. - (front ? .46 : .6) * smoothstep(.08, .62, wall.h - hit.h), pit = mix(front ? .62 : .45, 1., smoothstep(-.35, .75, hit.h));
+  float sheen = pow(max(dot(n, normalize(L + vec3(0, 0, 1))), 0.), 18.) * .05 * (1. - .7 * hair);
+  vec3 c = uDim * albedo * (fill() * pit * (.6 + .4 * n.z) + key(vWorld) * light * shadow * mix(.75, 1., pit)) + uDim * key(vWorld) * sheen * shadow;
+  if (uEdge > 0.) c += vec3(1., .8, .5) * .55 * exp(-pow((vUv.y - uEdge) / .013, 2.)) * albedo * 3.; // the lamp that reads the file
+  color = vec4(finish(c), 1.);
+}
+</script>
+<script type="x-shader" id="photo-f">
+// The cloth from its pictures. This is what is normally shown: no yarn is worked out again.
+in vec2 vUv; in vec2 vWorld; in float vShade; out vec4 color;
+uniform sampler2D uBackShot, uFrontShot, uLooseShot; uniform vec2 uCount; uniform float uTall, uBorn, uFree, uEdge, uDim, uMix;
+float dice(float x) { return fract(sin(x * 91.7) * 4375.5); }
+void main() {
+  bool front = !gl_FrontFacing; float column = floor(vUv.x * uCount.x);
+  if (1.09 - vUv.y > smoothstep(0., .6, uBorn - column / uCount.x * .75 - dice(column) * .12) * 1.19) discard;
+  float outside = max(-vUv.y, vUv.y - 1.) * uCount.y; if (uFree > 0. && outside > mix(9., 3.6 + 2.2 * dice(column + .5), uFree)) discard;
+  vec2 at = vec2(vUv.x, (vUv.y - .5) / uTall * .5 + .5);
+  vec4 c = front ? texture(uFrontShot, at) : uMix > 0. ? mix(texture(uBackShot, at), texture(uLooseShot, at), uMix) : texture(uBackShot, at);
+  if (c.a < .02) discard;
+  c.rgb *= vShade * uDim; if (uEdge > 0.) c.rgb += c.rgb * vec3(1.3, 1., .6) * exp(-pow((vUv.y - uEdge) / .013, 2.));
+  color = c;
+}
+</script>
+<script type="x-shader" id="sprite-v">
+in vec2 aAt; uniform vec4 uBox; uniform float uAngle; out vec2 vUv;
+void main() { vUv = aAt; vec2 d = (aAt - .5) * uBox.zw; float c = cos(uAngle), s = sin(uAngle); gl_Position = place(uBox.xy + vec2(d.x * c - d.y * s, d.x * s + d.y * c), -.95); }
+</script>
+<script type="x-shader" id="sprite-f">in vec2 vUv; out vec4 color; uniform sampler2D uShot; uniform float uAlpha; void main() { color = texture(uShot, vUv) * uAlpha; }</script>
+<script type="x-shader" id="rope-v">
+in vec2 aAt; in vec4 aRun; in vec4 aDye; uniform vec2 uShift; out vec4 vRun; out vec4 vDye; out vec2 vWorld; // aRun: length, side, width, direction
+void main() { vRun = aRun; vDye = aDye; vWorld = aAt + uShift; gl_Position = place(vWorld, -.95); }
+</script>
+<script type="x-shader" id="rope-f">
+in vec4 vRun; in vec4 vDye; in vec2 vWorld; out vec4 color; uniform float uShadow;
+void main() {
+  float s = vRun.y, r = vRun.z;
+  if (uShadow > .5) { color = vec4(0, 0, 0, .46 * smoothstep(1., .1, abs(s)) * vDye.a); return; }
+  float edge = 1.3 / r, body = smoothstep(1., 1. - edge, abs(s)), t = asin(clamp(s, -.98, .98)) / 1.57, turn = vRun.x / (r * 3.4) + t * .55;
+  float ply = sin(6.2831 * turn), fibre = noise(vec2(vRun.x * .9, t * 6. + vRun.x * .2)) - .5;
+  vec2 side = vec2(-sin(vRun.w), cos(vRun.w)); vec3 n = normalize(vec3(side * s * vec2(1, -1), .75) + vec3(side.yx * .35 * cos(6.2831 * turn), 0));
+  vec3 a = vDye.rgb * vDye.rgb * (.92 + .30 * ply + .35 * fibre);
+  vec3 c = a * (fill() * .8 + key(vWorld) * max(dot(n, normalize(vec3(-.62, .5, .6))), 0.) * 1.7);
+  float a_ = body * vDye.a; color = vec4(finish(c) * a_, a_);
+}
+</script>
+
+<script>
+"use strict";
+const $ = (s) => document.querySelector(s), source = (id) => document.getElementById(id).textContent;
+const NX = 188, NY = 104, MARGIN = 9, TALL = (NY / 2 + MARGIN) / NY; // warp threads, weft threads, bare warp above and below
+const LIVE = 1, TAU = Math.PI * 2, calmNow = () => calm.matches;
+
+/* What each level costs. sharp: picture points for one point of the page. widest: limit for large screens.
+   shot: how much finer the stored pictures are. live: real yarn while the cloth turns. */
+const LEVELS_OF_QUALITY = {
+  High: { sharp: 2, widest: 2560, shot: 2, live: true, threadPoints: 16, firm: 14 },
+  Medium: { sharp: 1.25, widest: 1920, shot: 2, live: false, threadPoints: 13, firm: 9 },
+  Low: { sharp: 1, widest: 1366, shot: 1, live: false, threadPoints: 10, firm: 6 },
+};
+let quality = LEVELS_OF_QUALITY.High, painter = null;
+
+let W = 0, H = 0, loom = null, slate = null, live = null, clock = 0, born = 0, cells = [], checkedRows = 0, shownCheck = 0, reedAway = 0;
+let index = new Map(), hands = new Map(), loose = new Map(), fallen = [], runs = new Map(), beat = { at: -9 }, end = null, notice = null, fell = 0, dirtyCells = new Set();
+const back = new Uint8Array(NX * NY * 4), camera = { x: 0, y: 0, z: 1, to: 1, px: 0, py: 0 };
+let front = null, pictures = {};
+
+/* ================= places ================= */
+function placeAll() {
+  const bottom = $("#bar").offsetHeight; W = document.body.clientWidth; H = document.body.clientHeight - bottom; const narrow = W < 820; document.body.classList.toggle("narrow", narrow);
+  const size = (room, tall) => { const w = Math.min(room, tall / (2 * TALL) * NX / NY); return [w, w * NY / NX]; };
+  if (narrow) { // slate above, loom below
+    const [w, h] = size(W * .9, H * .46), foot = H * .97, top = foot - h * 2 * TALL, beam = top - 58, w2 = Math.min(W * .94, w * 1.08);
+    loom = { x: W / 2, y: (top + foot) / 2, w, h, top, foot, beam, unit: w * .86, hung: { x: W / 2, y: (beam + H) / 2, w: w2, h: w2 * NY / NX } };
+    slate = { x: W * .025, y: 8, w: W * .95, h: beam - 22, t: 7 };
+  } else {
+    const top = H * .128, foot = H * .952, [w, h] = size(W * .672, foot - top), y = (top + foot) / 2, w2 = Math.min(W * .70, H * .84 * NX / NY);
+    loom = { x: Math.max(W * .59, W * .25 + w / 2), y, w, h, top: y - h * TALL, foot: y + h * TALL, beam: H * .012, unit: H, hung: { x: W * .604, y: H * .5, w: w2, h: w2 * NY / NX } };
+    slate = { x: W * .014, y: H * .315, w: W * .208, h: H * .605, t: W * .0085 };
+  }
+  loom.narrow = narrow;
+}
+const beamHeight = () => loom.top - loom.beam, column = () => loom.w / live.networks.length;
+const bobbin = (i) => ({ x: loom.x - loom.w / 2 + column() * i + loom.unit * .036, y: loom.beam + beamHeight() * .49, w: loom.unit * .056, h: beamHeight() * .92 });
+const dyeOf = (id) => DYES[(index.get(id) ?? 5) % DYES.length][0];
+const clothX = (thread) => loom.x + (thread / NX - .5) * loom.w, clothY = (thread) => loom.y - (thread / NY - .5) * loom.h;
+
+/** Paints the room and all wooden parts. Only after a change of size. */
+function paintScene() {
+  const ratio = Math.min(devicePixelRatio || 1, 1920 / W, 2);
+  for (const [id, paint] of [["#room", (g) => paintRoom(g, W, H, loom, slate)], ["#sun", (g) => paintSun(g, W, H, slate)]]) { const c = $(id), s = id === "#sun" && painter.kind !== "processor" ? .25 : ratio; c.width = W * s; c.height = H * s; c.style.width = `${W}px`; c.style.height = `${H}px`; const g = c.getContext("2d"); g.scale(s, s); paint(g); }
+  const put = (parent, picture, x, y, w, h) => { picture.className = "layer"; Object.assign(picture.style, { left: `${x}px`, top: `${y}px`, width: `${w}px`, height: `${h}px` }); $(parent).prepend(picture); };
+  document.querySelectorAll(".frame canvas").forEach((c) => c.remove());
+  const post = W * .0195, left = loom.x - loom.w / 2 - post, wide = loom.w + post * 2, s = Math.min(ratio, 1.5);
+  const from = loom.narrow ? loom.beam - 5 : 0; for (const x of [left, left + wide - post]) put("#posts", postPicture(post, H - from, s), x, from, post, H - from);
+  put("#lower", beamPicture(wide + post, H - loom.foot, s), left - post / 2, loom.foot, wide + post, H - loom.foot);
+  put("#upper", beamPicture(wide + post, beamHeight(), s, .74), left - post / 2, loom.beam, wide + post, beamHeight());
+  pictures = { scale: Math.min(ratio * 1.2, 2), reed: reedPicture(loom.w * 1.012, loom.unit * .06, s), shadow: shadowPicture(loom.unit * .086, loom.unit * .03), shuttles: new Map(), bobbins: new Map() };
+  const inside = slate.t + Math.min(W * .0065, 9) + 3; Object.assign($("#slate").style, { left: `${slate.x + inside}px`, top: `${slate.y + inside}px`, width: `${slate.w - inside * 2}px`, height: `${slate.h - inside * 2}px` }); fitted = "";
+  if (live) placeNames();
+}
+function placeNames() {
+  const box = $("#networks"), n = live.networks.length; box.classList.toggle("many", n > 3);
+  live.networks.forEach((_, i) => { const e = box.children[i]; if (e) Object.assign(e.style, { left: `${bobbin(i).x + loom.unit * .041}px`, top: `${loom.beam + beamHeight() * .5}px`, maxWidth: `${column() - loom.unit * .041 - (loom.narrow ? 4 : 12)}px`, transform: "translateY(-50%)" }); });
+}
+const TURNS = 8;
+function shuttleOf(dye) { const large = camera.z > 1.5, key = dye + large; if (!pictures.shuttles.has(key)) pictures.shuttles.set(key, shuttlePicture(loom.unit * .086, loom.unit * .025, large ? 6 : pictures.scale, rgb(dye))); return pictures.shuttles.get(key); }
+function bobbinOf(i, dye, run) { const b = bobbin(i), key = dye + i; if (!pictures.bobbins.has(key)) pictures.bobbins.set(key, Array.from({ length: TURNS }, (_, k) => bobbinPicture(b.w, b.h, pictures.scale, rgb(dye), k / TURNS))); return pictures.bobbins.get(key)[Math.floor(run * .16) % TURNS]; }
+
+/* ================= the plan of the cloth ================= */
+/** Cells start at the bottom, because a loom weaves upwards. Left to right, row after row, is file order. */
+function layCells(count) {
+  const rows = clamp(Math.round(Math.sqrt(count * NY / NX)), 1, count); cells = [];
+  for (let r = 0; r < rows; r++) {
+    const from = Math.floor(r * count / rows), to = Math.floor((r + 1) * count / rows), y0 = Math.round(r / rows * NY), y1 = Math.round((r + 1) / rows * NY);
+    for (let i = from; i < to; i++) cells.push({ x0: Math.round((i - from) / (to - from) * NX), x1: Math.round((i - from + 1) / (to - from) * NX), y0, y1, row: r, doneAt: null, back: null, shown: "" });
+  }
+  back.fill(0); painter?.bakeAll();
+}
+/** Writes one cell of the rough back. rows: how many of its rows are pressed. */
+function planCell(i, rows) {
+  const c = cells[i], p = live.map[i], state = p.state, done = state === DONE, key = `${state === SAVING ? FETCHING : state} ${p.network} ${Math.min(rows, c.y1 - c.y0)} ${c.back}`; if (c.shown === key) return; c.shown = key; dirtyCells.add(i);
+  const dye = rgb(p.network ? dyeOf(p.network) : "#8496a3"), tie = rgb(c.back ?? "#8496a3"), thick = c.back ? 2 : 1;
+  for (let y = c.y0; y < c.y1; y++) for (let x = c.x0; x < c.x1; x++) {
+    const k = (y * NX + x) * 4, border = x === c.x1 - 1 || y === c.y1 - 1, woven = done && y - c.y0 < rows; let color = tie, look = x === c.x1 - 1 ? 15 * 16 : 0;
+    if (c.back ? x < c.x0 + thick || x >= c.x1 - 1 - thick || y < c.y0 + thick || y >= c.y1 - 1 - thick : y === c.y1 - 1) look = (look & 240) + 3;
+    if (!border && woven) { look = 5 * 16 + 2; color = dye; } else if (!border && (done || state === FETCHING || state === SAVING)) { look = 1; color = dye; }
+    back[k] = color[0]; back[k + 1] = color[1]; back[k + 2] = color[2]; back[k + 3] = look;
+  }
+}
+/** The slits between the pieces are closed: every open crossing takes its neighbour's thread. */
+function closedPlan() {
+  const plan = back.slice(), woven = (x, y) => x >= 0 && y >= 0 && (plan[(y * NX + x) * 4 + 3] & 15) === 2;
+  for (let y = 0; y < NY; y++) for (let x = 0; x < NX; x++) { if (woven(x, y)) continue; const from = woven(x - 1, y) ? y * NX + x - 1 : woven(x, y - 1) ? (y - 1) * NX + x : woven(x - 1, y - 1) ? (y - 1) * NX + x - 1 : -1; if (from >= 0) plan.copyWithin((y * NX + x) * 4, from * 4, from * 4 + 4); }
+  return plan;
+}
+/** On the back of a tapestry every patch keeps the loose end of its thread. */
+function tailOf(i) { const c = cells[i], side = i * 7919 % 11 / 11 - .5, x = clothX(c.x0 + 2 + i * 37 % Math.max(3, c.x1 - c.x0 - 4)), y = clothY(c.y0 + (c.y1 - c.y0) * (.62 + (i * 53 % 5) * .05)), l = loom.h * (.026 + .016 * (i * 31 % 10) / 10); return [0, 1, 2, 3, 4].map((k) => ({ x: x + side * l * Math.sin(k * .8), y: y + l * k / 4 })); }
+
+/* ================= threads with weight ================= */
+class Thread {
+  constructor(ax, ay, bx, by, count = quality.threadPoints) { this.p = Array.from({ length: count }, (_, i) => { const t = i / (count - 1), x = mix(ax, bx, t), y = mix(ay, by, t); return { x, y, ox: x, oy: y }; }); this.length = Math.hypot(bx - ax, by - ay); }
+  /** a and b hold the ends; an end that is null is free. */
+  step(a, b, length, dt) {
+    const p = this.p, n = p.length - 1; this.length = length; if (dt <= 0) return;
+    for (const q of p) { const vx = (q.x - q.ox) * .975, vy = (q.y - q.oy) * .975; q.ox = q.x; q.oy = q.y; q.x += vx; q.y += vy + 1500 * dt * dt; }
+    for (let k = 0; k < quality.firm; k++) {
+      if (a) { p[0].x = a.x; p[0].y = a.y; } if (b) { p[n].x = b.x; p[n].y = b.y; }
+      for (let i = 0; i < n; i++) { const u = p[i], v = p[i + 1], dx = v.x - u.x, dy = v.y - u.y, d = Math.hypot(dx, dy) || 1, f = (d - length / n) / d * .5; if (f < 0 && a && b) continue; u.x += dx * f; u.y += dy * f; v.x -= dx * f; v.y -= dy * f; }
+    }
+    if (a) { p[0].x = a.x; p[0].y = a.y; } if (b) { p[n].x = b.x; p[n].y = b.y; }
+  }
+  /** Break in the middle: the upper part springs back, the lower part goes with the shuttle. */
+  cut() {
+    const half = this.p.length >> 1, make = (list, kick) => Object.assign(Object.create(Thread.prototype), { length: this.length / 2, p: list.map((q, i) => ({ x: q.x, y: q.y, ox: q.x + kick * (i % 2 ? 3 : -2) * i / half, oy: q.y + kick * 7 * i / half })) });
+    return [make(this.p.slice(0, half + 1), 1), make(this.p.slice(half), -.2)];
+  }
+}
+/** Smooth curve through the points of a thread. */
+function curve(p, parts = 4) {
+  const out = []; for (let i = 0; i < p.length - 1; i++) { const a = p[Math.max(0, i - 1)], b = p[i], c = p[i + 1], d = p[Math.min(p.length - 1, i + 2)];
+    for (let k = 0; k < parts; k++) { const t = k / parts, t2 = t * t, t3 = t2 * t, f = (u, v, w, z) => .5 * (2 * v + (w - u) * t + (2 * u - 5 * v + 4 * w - z) * t2 + (3 * v - u - 3 * w + z) * t3); out.push({ x: f(a.x, b.x, c.x, d.x), y: f(a.y, b.y, c.y, d.y) }); } }
+  out.push(p[p.length - 1]); return out;
+}
+
+/* ================= movement ================= */
+function moveHands(d, dt) {
+  const working = new Map(d.networks.map((n) => [n.id, []]));
+  if (d.state === "downloading") d.map.forEach((p, k) => { if (p.state === FETCHING || p.state === SAVING) working.get(p.network)?.push(k); });
+  d.networks.forEach((n, i) => {
+    const mine = working.get(n.id), b = bobbin(i), from = { x: b.x, y: b.y + b.h * .42 }, speed = n.speed / MB; let list = hands.get(n.id) ?? [];
+    list = list.filter((h) => mine.includes(h.cell) || clock - h.seen < .35);
+    for (const k of mine) if (!list.some((h) => h.cell === k)) { const free = list.find((h) => !mine.includes(h.cell)); if (free) free.cell = k; else list.push({ cell: k, x: from.x, y: from.y + 60, vx: 0, vy: 0, seen: clock, turn: k, thread: new Thread(from.x, from.y, from.x, from.y + 60) }); }
+    hands.set(n.id, list); if (!calmNow()) runs.set(n.id, (runs.get(n.id) ?? 0) + speed * dt * 46);
+    for (const h of list) {
+      const c = cells[h.cell]; if (!c) continue; if (mine.includes(h.cell)) h.seen = clock; if (!calmNow()) h.turn += dt * (.30 + speed * .21);
+      const reach = Math.max(4, (clothX(c.x1) - clothX(c.x0)) / 2 - loom.unit * .038), goalX = (clothX(c.x0) + clothX(c.x1)) / 2 - Math.cos(h.turn * Math.PI) * reach, goalY = mix(clothY(c.y0), clothY(c.y1), .5);
+      if (calmNow()) { h.x = goalX; h.y = goalY; h.vx = h.vy = 0; } else for (let k = 0; k < 2; k++) { const t = dt / 2; h.vx += ((goalX - h.x) * 95 - h.vx * 15) * t; h.vy += ((goalY - h.y) * 95 - h.vy * 15) * t; h.x += h.vx * t; h.y += h.vy * t; } // a spring: the shuttle is heavy, starts late and glides
+      const to = { x: h.x, y: h.y - loom.unit * .006 };
+      if (calmNow()) h.thread = new Thread(from.x, from.y, to.x, to.y); else h.thread.step(from, to, Math.hypot(to.x - from.x, to.y - from.y) * 1.018, dt);
+    }
+  });
+  for (const [id, threads] of loose) { const b = bobbin(index.get(id)), a = { x: b.x, y: b.y + b.h * .42 }; threads.forEach((t, k) => { t.step(a, null, mix(t.length, loom.unit * (.15 + .07 * k), 1 - Math.exp(-dt * 5)), dt); t.p.forEach((q, m) => { q.ox -= Math.sin(clock * 1.7 + k * 2 + m * .35) * .32 * m * dt + (k ? .18 : -.18) * m * dt; }); }); }
+  for (const f of fallen) { f.vy += 1500 * dt; f.y += f.vy * dt; f.x += f.vx * dt; f.angle += f.spin * dt; f.thread.step(null, f, f.thread.length, dt); }
+  fallen = fallen.filter((f) => clock - f.at < 1.4);
+}
+function dropHands(id) {
+  const cut = []; for (const h of hands.get(id) ?? []) { if (clock - h.seen > .3 || calmNow()) continue; const [upper, lower] = h.thread.cut(); cut.push(upper); fallen.push({ x: h.x, y: h.y, vx: 30, vy: -40, angle: 0, spin: 2.2 * (h.cell % 2 ? 1 : -1), thread: lower, dye: dyeOf(id), at: clock }); }
+  hands.delete(id); if (cut.length) loose.set(id, cut);
+}
+function moveCells(d, dt) {
+  const age = calmNow() ? 9 : clock - born;
+  if (d.state === "downloading" || !checkedRows) cells.forEach((c, i) => {
+    if (age < .75 + i * .006 && !c.shown) return; // Start: the cells are tied in, one after the other
+    planCell(i, d.map[i].state !== DONE ? 0 : calmNow() || c.doneAt === null ? 99 : Math.floor(clamp((clock - c.doneAt - .1) / .3) * (c.y1 - c.y0) + .5));
+  });
+  if (dirtyCells.size) { painter.bakeCells([...dirtyCells]); dirtyCells.clear(); }
+  let high = -1; d.map.forEach((p, i) => { if (p.state === FETCHING || p.state === SAVING) high = Math.max(high, cells[i].y0); }); if (high >= 0) fell += (high - fell) * (1 - Math.exp(-dt * 7.5));
+  if (d.state === "verifying" || d.state === "completed" || d.state === "failed") {
+    if (d.state === "verifying") shownCheck += ((d.verified_bytes ?? 0) / d.total_bytes - shownCheck) * (1 - Math.exp(-dt * 10));
+    const rows = d.state === "verifying" ? Math.floor(shownCheck * NY) : NY; if (rows > checkedRows) checkedRows = painter.closeSlits(checkedRows, rows);
+  }
+}
+
+/** Times after the end, in seconds. One table for all three endings. */
+function ending() {
+  if (!end) return { away: 0, turn: 0, sway: 0, loose: 0, dim: 1, sun: 0, wave: 0 };
+  // The ending starts when it is first seen: not while its picture is painted, and not while the tab is hidden.
+  if (!end.ready || end.at === null) end.at = clock;
+  const t = calmNow() ? 99 : clock - end.at, settle = Math.max(0, t - 2.75), wave = smooth(t) * (1 - smooth((t - 4) / 2.5));
+  if (end.kind === "wrong") return { away: 0, turn: 0, sway: 0, loose: clamp(1 - Math.exp(-2.6 * t) * Math.cos(5.5 * t), 0, 1.25), dim: mix(1, .74, smooth(t)), sun: 0, wave };
+  const good = end.kind === "match";
+  return { away: smooth(t / .75), turn: clamp((t - .75) / 2), sway: settle > 0 && settle < 3.4 ? .16 * Math.exp(-1.9 * settle) * Math.sin(settle * 5.2) : 0, loose: 0, wave,
+    dim: good ? 1 - .5 * smooth(t / .7) + .5 * smooth((t - 1.9) / 1.6) : 1, sun: good ? smooth((t - 1.9) / 1.6) : .3 * smooth((t - 1.9) / 1.6) };
+}
+
+/* ================= one frame ================= */
+function draw(dt, time, model) {
+  clock = time; const d = model.main; if (!painter || !loom) return false;
+  const e = ending(), near = camera.to > 1, pull = 1 - Math.exp(-dt * 4); camera.z += (camera.to - camera.z) * pull;
+  camera.x += ((near ? camera.px : W / 2) - camera.x) * pull; camera.y += ((near ? camera.py : H / 2) - camera.y) * pull;
+  if (!near && Math.abs(camera.z - 1) < .003) { camera.z = 1; camera.x = W / 2; camera.y = H / 2; }
+  if (cells.length) { moveCells(d, dt); moveHands(d, dt); }
+  const hung = loom.hung, k = e.away * smooth(e.turn * 1.2), sinceBeat = clock - beat.at - .13;
+  painter.begin(!!end || camera.z > 1);
+  if (d.map.length) painter.cloth({ ...e, box: [mix(loom.x, hung.x, k), mix(loom.y, hung.y, k), mix(loom.w, hung.w, k), mix(loom.h, hung.h, k)], born: calmNow() ? 9 : clock - born,
+    beat: sinceBeat > 0 && sinceBeat < 1 && !calmNow() ? Math.exp(-sinceBeat * 9) * Math.cos(sinceBeat * 24) : 0, edge: d.state === "verifying" ? checkedRows / NY : 0, close: camera.z > 1.02 });
+  drawTools(d, e, dt); setScene(e); writeText(d, model);
+  const gliding = near ? Math.hypot(camera.px - camera.x, camera.py - camera.y) > .5 || camera.to - camera.z > .01 : camera.z > 1;
+  if (calmNow()) return gliding;
+  return gliding || ["downloading", "verifying"].includes(d.state) || (end !== null && clock - end.at < 6.8);
+}
+/** Light of the room and the wooden frame: only opacity and place, the pictures stay. */
+const scene = {};
+function setScene(e) {
+  const set = (id, key, value) => { if (scene[id + key] !== value) { scene[id + key] = value; $(id).style[key] = value; } }, out = e.away * H;
+  set("#dark", "opacity", Math.max((1 - e.dim) * .85, .9 * clamp((camera.z - 1) / 2)).toFixed(3)); set("#sun", "opacity", e.sun.toFixed(3));
+  set("#upper", "opacity", loom.narrow ? 1 - e.away : 1); // in a narrow window the slate is above, so the beam fades instead of crossing it
+  for (const id of ["#dark", "#sun"]) set(id, "display", Number(scene[id + "opacity"]) ? "block" : "none"); // an unseen layer costs nothing
+  for (const [id, x, y] of [["#upper", 0, loom.narrow ? 0 : -out * .3], ["#lower", 0, out * .3], ["#posts", 0, out * 1.05]]) { set(id, "transform", out ? `translate(${x}px, ${y.toFixed(1)}px)` : "none"); set(id, "visibility", e.away === 1 ? "hidden" : "visible"); }
+}
+/** Everything that moves while weaving. */
+function drawTools(d, e, dt) {
+  const since = clock - beat.at, swing = since < .13 ? (since / .13) ** 2 : since < .75 ? 1 - smooth((since - .13) / .62) : 0, reedH = loom.unit * .06, out = e.away * H * .3;
+  reedAway += ((d.state === "downloading" ? 0 : 1) - reedAway) * (1 - Math.exp(-dt * 4));
+  if (cells.length && clock - born > .8 && reedAway < .97 && !end) {
+    const row = cells[0].y1, y = clothY(mix(Math.min(fell + row * 1.75, NY + 3), fell + row * .97, calmNow() ? 0 : swing)) - reedH * .45;
+    painter.sprite(pictures.reed, loom.x, Math.max(y, loom.top + reedH * .55), loom.w * 1.012, reedH, 0, 1 - smooth(reedAway * 1.05));
+  }
+  if (e.away === 1) return;
+  const ropes = [], widthOf = (n) => Math.max(1.2, loom.unit * (.0021 + n.speed / MB * .00055)), fade = (f) => 1 - clamp((clock - f.at - .7) / .6);
+  if (!end) { for (const n of d.networks) for (const h of hands.get(n.id) ?? []) ropes.push([h.thread.p, dyeOf(n.id), widthOf(n), runs.get(n.id) ?? 0, 1]); for (const [id, threads] of loose) for (const t of threads) ropes.push([t.p, dyeOf(id), loom.unit * .0028, 0, 1]); for (const f of fallen) ropes.push([f.thread.p, f.dye, loom.unit * .0028, 0, fade(f)]); }
+  painter.ropes(ropes);
+  const sw = loom.unit * .086, sh = loom.unit * .025, shuttle = (s, dye, alpha = 1) => { const angle = s.angle ?? clamp((s.vx ?? 0) * .00022, -.09, .09); painter.sprite(pictures.shadow, s.x + 7, s.y + 10, sw + 24, loom.unit * .03 + 24, angle, .62 * alpha); painter.sprite(shuttleOf(dye), s.x, s.y, sw, sh, angle, alpha); };
+  if (!end) { for (const n of d.networks) for (const h of hands.get(n.id) ?? []) shuttle(h, dyeOf(n.id)); for (const f of fallen) shuttle(f, f.dye, fade(f)); }
+  d.networks.forEach((n, i) => { const b = bobbin(i), dye = n.status === "disconnected" ? DYES[index.get(n.id) % DYES.length][1] : dyeOf(n.id); painter.sprite(bobbinOf(i, dye, runs.get(n.id) ?? 0), b.x, loom.narrow ? b.y : b.y - out, b.w, b.h, 0, loom.narrow ? 1 - e.away : 1); });
+}
+
+/* ================= painter with the graphics chip ================= */
+function chipPainter() {
+  const canvas = document.createElement("canvas"); canvas.className = "layer";
+  // Null if WebGL would only be imitated by the processor: then the other painter is much quicker.
+  const gl = canvas.getContext("webgl2", { alpha: true, antialias: false, failIfMajorPerformanceCaveat: true, powerPreference: "low-power" }); if (!gl) return null;
+  $("#stage").replaceChildren(canvas); $("#cloth").replaceChildren();
+  const build = (v, f) => makeProgram(gl, source("camera") + source(v), (f === "cloth-f" || f === "rope-f" ? source("common") : "") + source(f));
+  const programs = { cloth: build("cloth-v", "cloth-f"), photo: build("cloth-v", "photo-f"), sprite: build("sprite-v", "sprite-f"), rope: build("rope-v", "rope-f") };
+  const arrayOf = ({ program }, fields, stride, data, order) => {
+    const vao = gl.createVertexArray(), buffer = gl.createBuffer(); gl.bindVertexArray(vao); gl.bindBuffer(gl.ARRAY_BUFFER, buffer); if (data) gl.bufferData(gl.ARRAY_BUFFER, data, gl.STATIC_DRAW);
+    for (const [name, size, offset] of fields) { const at = gl.getAttribLocation(program, name); if (at < 0) continue; gl.enableVertexAttribArray(at); gl.vertexAttribPointer(at, size, gl.FLOAT, false, stride, offset); }
+    if (order) { gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, gl.createBuffer()); gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, order, gl.STATIC_DRAW); } gl.bindVertexArray(null); return { vao, buffer };
+  };
+  const grid = (nx, ny) => { const data = [], order = []; for (let j = 0; j <= ny; j++) for (let i = 0; i <= nx; i++) data.push(i / nx, .5 - TALL + 2 * TALL * j / ny); for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++) { const a = j * (nx + 1) + i, b = a + nx + 1; order.push(a, a + 1, b, a + 1, b + 1, b); } return [new Float32Array(data), new Uint16Array(order)]; };
+  const meshFor = (p) => { const [data, order] = grid(56, 72); return { ...arrayOf(p, [["aAt", 2, 0]], 8, data, order), count: order.length }; };
+  const meshes = { cloth: meshFor(programs.cloth), photo: meshFor(programs.photo) }, quad = arrayOf(programs.sprite, [["aAt", 2, 0]], 8, new Float32Array([0, 0, 1, 0, 0, 1, 1, 1]));
+  const ropeArray = arrayOf(programs.rope, [["aAt", 2, 0], ["aRun", 4, 8], ["aDye", 4, 24]], 40, null), ropeData = new Float32Array(200000);
+  const texture = (filter) => { const t = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, t); for (const [k, v] of [[gl.TEXTURE_MIN_FILTER, filter], [gl.TEXTURE_MAG_FILTER, filter], [gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE], [gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE]]) gl.texParameteri(gl.TEXTURE_2D, k, v); return t; };
+  const bind = (unit, t) => { gl.activeTexture(gl.TEXTURE0 + unit); gl.bindTexture(gl.TEXTURE_2D, t); };
+  const plan = { back: texture(gl.NEAREST), front: texture(gl.NEAREST) }, blank = new Uint8Array(NX * NY * 4), shots = {}; let closed = null;
+  const upload = (t, data) => { bind(0, t); gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false); gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, NX, NY, 0, gl.RGBA, gl.UNSIGNED_BYTE, data); }; upload(plan.back, back); upload(plan.front, blank);
+  /** An empty picture of the cloth in the memory of the chip. */
+  const shot = (name, width) => {
+    const old = shots[name]; if (old) { gl.deleteTexture(old.t); gl.deleteFramebuffer(old.f); }
+    const w = Math.round(Math.min(width * ratio * quality.shot, 2700)), h = Math.round(w * NY / NX * 2 * TALL), t = texture(gl.LINEAR), f = gl.createFramebuffer(); gl.texStorage2D(gl.TEXTURE_2D, 1, gl.RGBA8, w, h);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, f); gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, t, 0); gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT); gl.bindFramebuffer(gl.FRAMEBUFFER, null); return shots[name] = { t, f, w, h };
+  };
+  let ratio = 1, view = [1, 1], left = 0, wide = null; const sprites = new Map();
+  const use = (name, values, cam = [camera.x + (wide || camera.z > 1 ? 0 : left / 2), camera.y, camera.z], size = view) => {
+    const { program, at } = programs[name]; gl.useProgram(program); if (at.uView) gl.uniform2f(at.uView, ...size); if (at.uCam) gl.uniform3f(at.uCam, ...cam); if (at.uScene) gl.uniform2f(at.uScene, W, H); if (at.uLight) gl.uniform4f(at.uLight, 1, 0, 0, clock);
+    for (const [k, v] of Object.entries(values)) if (at[k]) Array.isArray(v) ? gl[`uniform${v.length}f`](at[k], ...v) : gl.uniform1f(at[k], v); return at;
+  };
+  /** Paints real yarn into a picture, only in the given rows and columns. */
+  const bake = (name, planned, side, box, x0 = 0, x1 = NX, y0 = -MARGIN, y1 = NY + MARGIN, slack = 0) => {
+    const s = shots[name], px = s.w / NX, py = s.h / (NY + 2 * MARGIN), sx = Math.floor(x0 * px), sy = Math.floor((y0 + MARGIN) * py);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, s.f); gl.viewport(0, 0, s.w, s.h); gl.enable(gl.SCISSOR_TEST); gl.scissor(sx, sy, Math.ceil(x1 * px) - sx, Math.ceil((y1 + MARGIN) * py) - sy); gl.disable(gl.BLEND); gl.disable(gl.DEPTH_TEST); gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT);
+    const at = use("cloth", { uCloth: box, uTall: TALL, uCount: [NX, NY], uBorn: 9, uFree: 0, uLoose: slack, uEdge: 0, uDim: 1 }); gl.uniform1i(at.uBake, side); gl.uniform1i(at.uBack, 0); gl.uniform1i(at.uFront, 1); bind(0, planned); bind(1, plan.front);
+    gl.bindVertexArray(meshes.cloth.vao); gl.drawElements(gl.TRIANGLES, meshes.cloth.count, gl.UNSIGNED_SHORT, 0); gl.disable(gl.SCISSOR_TEST); gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+  };
+  const loomBox = () => [loom.x, loom.y, loom.w, loom.h], hungBox = () => [loom.hung.x, loom.hung.y, loom.hung.w, loom.hung.h];
+  let filled = 0;
+  const ribbon = (p, dye, width, run, alpha) => {
+    const c = rgb(dye).map((v) => v / 255), n = p.length; let length = -run;
+    const put = (x, y, side, a) => { ropeData.set([x, y, length, side, width, a, c[0], c[1], c[2], alpha], filled); filled += 10; };
+    for (let i = 0; i < n; i++) { const u = p[Math.max(0, i - 1)], v = p[Math.min(n - 1, i + 1)], a = Math.atan2(v.y - u.y, v.x - u.x), nx = -Math.sin(a) * width, ny = Math.cos(a) * width, q = p[i]; if (i) length += Math.hypot(q.x - p[i - 1].x, q.y - p[i - 1].y); if (i === 0) put(q.x - nx, q.y - ny, -1, a); put(q.x - nx, q.y - ny, -1, a); put(q.x + nx, q.y + ny, 1, a); if (i === n - 1) put(q.x + nx, q.y + ny, 1, a); }
+  };
+  const drawRopes = (cam, size) => {
+    gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA); gl.bindVertexArray(ropeArray.vao); gl.bindBuffer(gl.ARRAY_BUFFER, ropeArray.buffer); gl.bufferData(gl.ARRAY_BUFFER, ropeData.subarray(0, filled), gl.DYNAMIC_DRAW);
+    for (const [shift, shadow] of [[[6, 8], 1], [[0, 0], 0]]) { use("rope", { uShift: shift, uShadow: shadow }, cam, size); gl.drawArrays(gl.TRIANGLE_STRIP, 0, filled / 10); } filled = 0;
+  };
+  const tails = (list) => { filled = 0; for (const i of list) if (live.map[i].state === DONE && (cells[i].doneAt === null || calmNow() || clock - cells[i].doneAt > .38)) ribbon(tailOf(i), dyeOf(live.map[i].network), loom.unit * .0019, 0, 1); if (!filled) return; const s = shots.back; gl.bindFramebuffer(gl.FRAMEBUFFER, s.f); gl.viewport(0, 0, s.w, s.h); drawRopes([loom.x, loom.y, 1], [loom.w, loom.h * 2 * TALL]); gl.bindFramebuffer(gl.FRAMEBUFFER, null); };
+  const self = {
+    kind: "graphics chip", cap: () => 60, canZoom: true,
+    size() { ratio = Math.min(devicePixelRatio || 1, quality.sharp, quality.widest / W); if (quality === LEVELS_OF_QUALITY.High) ratio = Math.min(Math.max(ratio, Math.min(1.25, 1920 / W)), quality.widest / W); wide = null; sprites.forEach((t) => gl.deleteTexture(t)); sprites.clear(); shot("back", loom.w); self.bakeAll(); if (front) self.bakeFront(); },
+    bakeAll() { upload(plan.back, closed && checkedRows ? closed : back); bake("back", plan.back, 1, loomBox()); if (live?.map?.length && cells.length && !checkedRows) tails(cells.keys()); },
+    bakeCells(list) { upload(plan.back, back); for (const i of list) { const c = cells[i]; bake("back", plan.back, 1, loomBox(), c.x0, c.x1, c.y0, c.y1); } tails(list); },
+    closeSlits(from, to) { if (!from) closed = closedPlan(); upload(plan.back, closed); bake("back", plan.back, 1, loomBox(), 0, NX, from, to); return to; },
+    bakeFront() { upload(plan.front, front); shot("front", loom.hung.w); bake("front", plan.back, 2, hungBox()); return true; },
+    bakeLoose() { shot("loose", loom.w); bake("loose", plan.back, 1, loomBox(), 0, NX, -MARGIN, NY + MARGIN, 1); return true; },
+    begin(full) { // the drawing covers only the loom, and the whole scene when the cloth turns
+      if (wide !== full) { wide = full; left = full ? 0 : Math.floor(loom.x - loom.w / 2 - W * .02); view = [W - left, H]; canvas.width = Math.round(view[0] * ratio); canvas.height = Math.round(H * ratio); Object.assign(canvas.style, { left: `${left}px`, width: `${view[0]}px`, height: `${H}px` }); }
+      gl.viewport(0, 0, canvas.width, canvas.height); gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT); gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA); gl.disable(gl.DEPTH_TEST);
+    },
+    cloth(e) {
+      const real = e.close || (quality.live && e.turn > 0 && e.turn < 1), name = real ? "cloth" : "photo";
+      const at = use(name, { uCloth: e.box, uTall: TALL, uTurn: e.turn, uSway: e.sway, uLoose: e.loose, uBeat: e.beat, uFell: fell / NY, uBulge: calmNow() ? 0 : e.wave * 1.2, uCount: [NX, NY], uBorn: e.born, uFree: e.away, uEdge: e.edge, uDim: e.dim, uMix: shots.loose && e.loose ? clamp(e.loose * 1.2) : 0 });
+      gl.uniform1i(at.uBake, 0); gl.enable(gl.DEPTH_TEST);
+      if (real) { gl.uniform1i(at.uBack, 0); gl.uniform1i(at.uFront, 1); bind(0, plan.back); bind(1, plan.front); } else { gl.uniform1i(at.uBackShot, 0); gl.uniform1i(at.uFrontShot, 1); gl.uniform1i(at.uLooseShot, 2); bind(0, shots.back.t); bind(1, (shots.front ?? shots.back).t); bind(2, (shots.loose ?? shots.back).t); }
+      gl.bindVertexArray(meshes[name].vao); gl.drawElements(gl.TRIANGLES, meshes[name].count, gl.UNSIGNED_SHORT, 0); gl.disable(gl.DEPTH_TEST);
+    },
+    sprite(picture, x, y, w, h, angle, alpha) {
+      if (alpha <= 0) return; let t = sprites.get(picture); if (!t) { t = texture(gl.LINEAR); gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, true); gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, picture); sprites.set(picture, t); }
+      bind(0, t); const at = use("sprite", { uBox: [x, y, w, h], uAngle: angle, uAlpha: alpha }); gl.uniform1i(at.uShot, 0); gl.bindVertexArray(quad.vao); gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+    },
+    ropes(list) { filled = 0; for (const [p, dye, width, run, alpha] of list) ribbon(curve(p), dye, width, run, alpha); if (filled) drawRopes(); },
+    forget() { closed = null; for (const n of ["front", "loose"]) if (shots[n]) { gl.deleteTexture(shots[n].t); gl.deleteFramebuffer(shots[n].f); delete shots[n]; } },
+  };
+  canvas.addEventListener("webglcontextlost", (event) => { event.preventDefault(); painter = plainPainter(); painter.size(); });
+  return self;
+}
+
+/* ================= painter without a graphics chip ================= */
+function plainPainter() {
+  const canvas = document.createElement("canvas"), still = document.createElement("canvas"); canvas.className = still.className = "layer"; $("#stage").replaceChildren(canvas); $("#cloth").replaceChildren(still);
+  const g = canvas.getContext("2d"), s = still.getContext("2d"), baker = makeBaker(), px = () => still.width / NX, versions = new Map(); let ratio = 1, left = 0, wide = null, frontShot = null, looseShot = null, closed = null, closedReady = false, run = 0, tall = 0;
+  const lowestPoint = () => { let y = Math.max(loom.top + H * .2, clothY(fell)); for (const list of hands.values()) for (const h of list) y = Math.max(y, h.y); if (fallen.length || live.state === "verifying") y = H; for (const list of loose.values()) for (const t of list) for (const q of t.p) y = Math.max(y, q.y); return y; };
+  const job = (look, more = {}) => ({ look: look.slice(), NX, NY, x0: 0, x1: NX, y0: -MARGIN, y1: NY + MARGIN, px: px(), front: false, loose: 0, samples: 1, ...more });
+  const line = (c, p, width, color, x = 0, y = 0) => { c.strokeStyle = color; c.lineWidth = width; c.beginPath(); c.moveTo(p[0].x + x, p[0].y + y); for (let i = 1; i < p.length - 1; i++) c.quadraticCurveTo(p[i].x + x, p[i].y + y, (p[i].x + p[i + 1].x) / 2 + x, (p[i].y + p[i + 1].y) / 2 + y); c.lineTo(p[p.length - 1].x + x, p[p.length - 1].y + y); c.stroke(); };
+  const tail = (i) => { if (live.map[i]?.state !== DONE || checkedRows) return; s.save(); s.setTransform(still.width / loom.w, 0, 0, still.width / loom.w, 0, 0); s.translate(-(loom.x - loom.w / 2), -loom.top); s.lineCap = "round"; const p = tailOf(i); line(s, p, loom.unit * .004, "#00000070", 3, 4); line(s, p, loom.unit * .0036, dyeOf(live.map[i].network)); s.restore(); };
+  const show = (picture, x0, y1) => { const x = Math.round(x0 * px()), y = Math.round((NY + MARGIN - y1) * px()); s.clearRect(x, y, picture.width, picture.height); s.drawImage(picture, x, y); };
+  /** The place of a point of the cloth on the screen. The same movement as in the shader "cloth-v". */
+  const shape = (u, v, e) => {
+    const [cx, cy, cw, ch] = e.box, X = (u - .5) * cw, a = Math.PI * smooth(e.turn * 1.5 - .5 * (1 - v)) + e.sway * (1.2 - v) * .5, belly = Math.sin(a) * cw * (.2 * Math.cos((u - .5) * Math.PI) - .06 + .07 * Math.sin((u - .5) * TAU + v * 2)), q = u * u * v;
+    let x = X * Math.cos(a) - belly * Math.sin(a), z = X * Math.sin(a) + belly * Math.cos(a), y = (v - .5) * ch; y -= e.loose * ch * (.24 * q + .05 * Math.sin(u * Math.PI) * v); x -= e.loose * cw * .07 * q; z += e.loose * 26 * Math.sin((u * 5.5 + v * 2.4) * Math.PI) * (.25 + u);
+    const k = 2600 / (2600 - z); return { x: cx + x * k, y: cy - y * k, z, xs: Math.cos(a), slope: Math.cos((u * 5.5 + v * 2.4) * Math.PI) * e.loose };
+  };
+  const sheet = (e) => { // the moving cloth as many small pieces of its picture
+    const low = quality === LEVELS_OF_QUALITY.Low, nx = low ? 14 : 22, ny = low ? 15 : 20, points = [], parts = []; for (let j = 0; j <= ny; j++) for (let i = 0; i <= nx; i++) points.push(shape(i / nx, .5 - TALL + 2 * TALL * j / ny, e));
+    for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++) { const a = points[j * (nx + 1) + i], b = points[j * (nx + 1) + i + 1], c = points[(j + 1) * (nx + 1) + i], d = points[(j + 1) * (nx + 1) + i + 1]; parts.push({ i, j, a, b, c, d, z: a.z + b.z + c.z + d.z }); }
+    parts.sort((p, q) => p.z - q.z);
+    for (const { i, j, a, b, c, d } of parts) { // c and d are the upper corners
+      const facing = (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x) < 0, picture = facing ? (e.loose && looseShot ? looseShot : still) : frontShot; if (!picture) continue;
+      const w = picture.width / nx, h = picture.height / ny, sx = i * w, sy = (ny - 1 - j) * h, grow = .8; // a little too large, so no gaps are seen
+      g.setTransform((d.x - c.x) / w * ratio, (d.y - c.y) / w * ratio, (a.x - c.x) / h * ratio, (a.y - c.y) / h * ratio, (c.x - left) * ratio, c.y * ratio); const px_ = Math.max(.02, Math.hypot(d.x - c.x, d.y - c.y) / w), over = Math.min(grow / px_, w * .5);
+      g.drawImage(picture, sx, sy, Math.min(w + over, picture.width - sx), Math.min(h + over, picture.height - sy), 0, 0, Math.min(w + over, picture.width - sx), Math.min(h + over, picture.height - sy));
+      const tilt = clamp(1 - Math.abs(a.xs)), dark = clamp(1 - e.dim + tilt * (a.x > c.x ? .30 : .38) + a.slope * .16); if (dark > .02) { g.globalAlpha = dark * .9; g.fillStyle = "#0a0502"; g.fillRect(0, 0, w + over, h + over); g.globalAlpha = 1; }
+    }
+    g.setTransform(ratio, 0, 0, ratio, -left * ratio, 0);
+  };
+  const self = {
+    kind: "processor", canZoom: false,
+    cap: () => (quality === LEVELS_OF_QUALITY.High ? 60 : 30), // 30 on purpose: the processor must stay free for the download
+    size() { ratio = Math.min(1, 1920 / W); wide = null; // exact size: stretching a smaller picture costs the processor more than it saves
+      still.width = Math.round(loom.w * ratio); still.height = Math.round(still.width * NY / NX * 2 * TALL); Object.assign(still.style, { left: `${loom.x - loom.w / 2}px`, top: `${loom.top}px`, width: `${loom.w}px`, height: `${loom.h * 2 * TALL}px` }); self.bakeAll(); if (front) self.bakeFront(); },
+    bakeAll() { const mine = ++run; baker(job(checkedRows && closed ? closed : back)).then((c) => { if (mine !== run) return; show(c, 0, NY + MARGIN); if (live?.map) cells.forEach((_, i) => tail(i)); prototype.wake(); }); },
+    bakeCells(list) { for (const i of list) { const c = cells[i], version = (versions.get(i) ?? 0) + 1, mine = run; versions.set(i, version); baker(job(back, { x0: c.x0, x1: c.x1, y0: c.y0, y1: c.y1, samples: 2 })).then((p) => { if (mine === run && versions.get(i) === version && !checkedRows) { show(p, c.x0, c.y1); tail(i); } }); } },
+    closeSlits(from, to) { // painted once in advance, then uncovered row by row
+      if (!closed) { closedReady = false; const mine = closed = closedPlan(); baker(job(closed)).then((c) => { if (closed === mine) closedReady = c; }); } if (!closedReady) return from;
+      const y = Math.round((NY + MARGIN - to) * px()), h = Math.round((to - from) * px()) + 1; s.clearRect(0, y, still.width, h); s.drawImage(closedReady, 0, y, still.width, h, 0, y, still.width, h); return to;
+    },
+    bakeFront() { const mine = front; frontShot = null; baker(job(front, { front: true, px: Math.round(loom.hung.w * ratio) / NX })).then((c) => { if (front !== mine) return; frontShot = c; if (end) end.ready = true; prototype.wake(); }); return false; },
+    bakeLoose() { const mine = end; baker(job(closed ?? closedPlan(), { loose: 1 })).then((c) => { if (end !== mine) return; looseShot = c; end.ready = true; prototype.wake(); }); return false; },
+    begin(full) {
+      // Only the part that moves is drawn: from the upper beam down to the lowest shuttle. It gets smaller as the cloth grows.
+      const deep = full ? H : Math.min(H, Math.ceil((lowestPoint() + H * .05) / 48) * 48);
+      if (wide !== full || deep !== tall) { wide = full; tall = deep; left = Math.floor(loom.x - loom.w / 2 - W * (full ? .05 : .02)); const w = full ? W - left : Math.ceil(loom.w + W * .04); canvas.width = Math.round(w * ratio); canvas.height = Math.round(tall * ratio); Object.assign(canvas.style, { left: `${left}px`, width: `${w}px`, height: `${tall}px` }); }
+      g.setTransform(1, 0, 0, 1, 0, 0); g.clearRect(0, 0, canvas.width, canvas.height); g.setTransform(ratio, 0, 0, ratio, -left * ratio, 0);
+    },
+    cloth(e) {
+      const flat = !end || (!end.ready && !e.away); if ((still.style.visibility === "hidden") === flat) still.style.visibility = flat ? "visible" : "hidden";
+      if (!flat) { if (e.turn === 1 && !e.sway) { const [x, y, w, h] = e.box; g.drawImage(frontShot, x + w / 2 - w, y - h * TALL, w, h * 2 * TALL); this.fringe(e); } else sheet(e); return; }
+      const clip = e.born > 1.7 ? "" : `polygon(0 0${Array.from({ length: 41 }, (_, i) => `, ${i * 2.5}% ${(smooth((e.born - i / 40 * .75) / .6) * 100).toFixed(1)}%`).join("")}, 100% 0)`; if (still.style.clipPath !== clip) still.style.clipPath = clip;
+      if (e.edge) { const y = clothY(e.edge * NY), light = g.createLinearGradient(0, y - 11, 0, y + 11); light.addColorStop(0, "#ffd79000"); light.addColorStop(.5, "#ffe3a8c0"); light.addColorStop(1, "#ffd79000"); g.fillStyle = light; g.fillRect(loom.x - loom.w / 2, y - 11, loom.w, 22); }
+    },
+    fringe(e) { const [x, y, w, h] = e.box, one = h / NY; for (const top of [true, false]) g.clearRect(x - w / 2, top ? y - h * TALL - 2 : y + h / 2 + one * 5, w, one * (MARGIN - 5) + 2); },
+    sprite(picture, x, y, w, h, angle, alpha) { if (alpha <= 0) return; g.globalAlpha = alpha; if (angle) { g.save(); g.translate(x, y); g.rotate(angle); g.drawImage(picture, -w / 2, -h / 2, w, h); g.restore(); } else g.drawImage(picture, x - w / 2, y - h / 2, w, h); g.globalAlpha = 1; },
+    ropes(list) {
+      g.lineCap = "round"; g.lineJoin = "round"; for (const [p, dye, width, moved, alpha] of list) { g.globalAlpha = alpha; const c = rgb(dye); if (quality !== LEVELS_OF_QUALITY.Low) line(g, p, width * 2, "#00000059", 6, 8); line(g, p, width * 2, tone(c, .5)); line(g, p, width * 1.45, tone(c, 1), -width * .18, -width * .18); g.lineCap = "butt"; g.setLineDash([width * 1.9, width * 2.3]); g.lineDashOffset = -moved; line(g, p, width * .9, `rgba(${c.map((v) => Math.min(255, v * .7 + 90) | 0)},.75)`, -width * .2, -width * .2); g.setLineDash([]); g.lineCap = "round"; } g.globalAlpha = 1;
+    },
+    forget() { frontShot = looseShot = closed = null; closedReady = false; run++; },
+  };
+  return self;
+}
+
+/* ================= words ================= */
+/** The full name if it fits in two lines, or else its start and its ending: "blender-5.0.0...x64.tar.xz". */
+function writeName() {
+  const h = $("#file"), full = fullName(), letters = Array.from(full), twoLines = () => h.getBoundingClientRect().height <= parseFloat(getComputedStyle(h).lineHeight) * 2 + 1;
+  h.textContent = full; let low = 12, high = letters.length;
+  if (!twoLines()) {
+    const cut = (keep) => { const tail = Math.max(10, Math.round(keep * .4)); return `${letters.slice(0, keep - tail).join("")}...${letters.slice(-tail).join("")}`; };
+    while (low < high) { const middle = Math.ceil((low + high) / 2); h.textContent = cut(middle); if (twoLines()) low = middle; else high = middle - 1; }
+    h.textContent = cut(low);
+  }
+  const short = h.textContent !== full; if (short) { h.tabIndex = 0; h.setAttribute("aria-label", full); } else { h.removeAttribute("tabindex"); h.removeAttribute("aria-label"); showName(false); }
+}
+function showName(on) {
+  const tip = $("#fullname"), h = $("#file"), show = on && h.tabIndex === 0; tip.classList.toggle("on", show); if (!show) return;
+  const at = h.getBoundingClientRect(); setText(tip, fullName()); Object.assign(tip.style, { left: `${at.left}px`, top: `${at.bottom + 6}px`, width: `${Math.min(460, W - at.left - 12)}px` });
+}
+/** Makes the texts fit the board: first a smaller title, then all texts. Only after a change of the words or the size. */
+let fitted = "";
+function fitBoard() {
+  const board = $("#slate"), key = [fullName(), end?.kind, $("#state").textContent.length > 70, $("#left").textContent.length > 24].join("|"); if (key === fitted) return; fitted = key;
+  for (const [title, fit] of [[1, 1], [.9, 1], [.8, 1], [.7, 1], [.7, .93], [.7, .86], [.7, .8], [.7, .74]]) { board.style.setProperty("--title", title); board.style.setProperty("--fit", fit); writeName(); if (board.scrollHeight <= board.clientHeight) return; }
+}
+function writeText(d, model) {
+  setText($("#percent"), String(percent(d))); setText($("#amount"), d.total_bytes ? `${inMB(d.done_bytes)} of ${inMB(d.total_bytes)} MB` : "Size not known yet");
+  setText($("#left"), d.state === "downloading" ? `${inMB(d.speed, 1)} MB/s, ${about(model.secondsLeft())}` : "");
+  const words = { checking: "Checking the link on every network.", downloading: "This is the back of the cloth. The front stays secret until the checksum matches.", verifying: `All pieces are here. Checksum: ${Math.round((d.verified_bytes ?? 0) / d.total_bytes * 100)}% read.`, completed: "", failed: "" };
+  setText($("#state"), notice && clock < notice.until && d.state === "downloading" ? notice.text : words[d.state]);
+  d.networks.forEach((n, i) => { const b = $("#networks").children[i]; if (!b) return; const text = n.status === "disconnected" ? "Unplugged" : n.status === "checking" ? "Checking" : n.status === "waiting" || n.status === null ? "Done" : `${inMB(n.speed, 1)} <small>MB/s</small>`; if (b.dataset.text !== text) { b.dataset.text = text; b.children[1].innerHTML = text; } });
+  if (end?.ready && clock - end.at > (calmNow() ? -1 : end.kind === "wrong" ? .5 : 2.6)) $("#result").classList.add("on");
+  document.body.classList.toggle("over", !!end); fitBoard();
+}
+function sayEnd(d) {
+  const text = { match: ["SHA-256 matches", `Verified. This pattern was woven from the file's own fingerprint: ${d.sha256?.slice(0, 8)}...`], none: ["Complete", "Checksum not provided, so the cloth stays plain."], wrong: ["Wrong checksum", "This is not the file you expected. Do not open it. There is no artwork."] }[end.kind];
+  setText($("#verdict"), text[0]); setText($("#detail"), text[1]); $("#result").classList.toggle("bad", end.kind === "wrong");
+  $("#shares").innerHTML = d.networks.filter((n) => n.saved_bytes).map((n) => `<li><i style="background:${dyeOf(n.id)}"></i>${n.label}<span>${Math.round(n.saved_bytes / d.total_bytes * 100)}%</span></li>`).join("");
+}
+/** Undyed cloth for a file without a checksum. */
+function plainCloth() { const data = new Uint8Array(NX * NY * 4), c = rgb("#d9d2c2"), b = rgb("#a9a08c"); for (let j = 0; j < NY; j++) for (let i = 0; i < NX; i++) { const n = Math.min(i, j, NX - 1 - i, NY - 1 - j); data.set([...(n === 5 ? b : c), (n < 6 ? 1 : 7) * 16 + 2], (j * NX + i) * 4); } return data; }
+
+/* ================= start ================= */
+// ?name= in the address gives the file another name, to test long names. Only in this prototype.
+const testName = new URLSearchParams(location.search).get("name"), fullName = () => testName ?? live.name;
+function begin(d) { live = d; hands.clear(); loose.clear(); fallen = []; end = null; notice = null; checkedRows = 0; shownCheck = 0; cells = []; dirtyCells.clear(); fell = 0; front = null; painter?.forget(); $("#result").classList.remove("on"); index = new Map(d.networks.map((n, i) => [n.id, i])); }
+function look(b) { if (!painter.canZoom) return; const near = camera.to === 1; camera.to = near ? 5 : 1; document.body.classList.toggle("close", near); b.textContent = near ? "Step back" : "Look closer"; if (near) { const c = end ? loom.hung : loom; camera.px = c.x; camera.py = end ? c.y : clothY(Math.max(6, fell)); } }
+function resize() { placeAll(); camera.x = W / 2; camera.y = H / 2; paintScene(); painter.size(); }
+placeAll(); painter = chipPainter() ?? plainPainter(); resize();
+let waiting = 0; addEventListener("resize", () => { clearTimeout(waiting); waiting = setTimeout(() => { resize(); prototype.wake(); }, 150); });
+
+startStage({
+  onReset(d) {
+    begin(d); fitted = ""; $("#networks").innerHTML = d.networks.map(() => `<div class="net"><b></b><p class="speed"></p></div>`).join(""); d.networks.forEach((n, i) => setText($("#networks").children[i].children[0], n.label)); placeNames();
+    if (d.piece_count) { born = clock - 9; layCells(d.piece_count); }
+  },
+  onPieces(count) { born = clock; layCells(count); },
+  onPiece(i, now, before) {
+    const c = cells[i]; if (!c) return; if (now.state === DONE) { c.doneAt = clock - born > 1 ? clock : null; if (clock - beat.at > .3) beat.at = clock; }
+    c.back = now.state === WAITING && before.state !== WAITING ? dyeOf(before.network) : now.state === WAITING ? c.back : null;
+  },
+  onNetwork(n, before) {
+    if (n.status === "disconnected") { dropHands(n.id); notice = { until: clock + 8, text: `${n.label} was unplugged. Its unfinished pieces went back for the others.` }; } else if (before === "disconnected") loose.delete(n.id);
+  },
+  onState(state) {
+    if (!["completed", "failed"].includes(state)) return; hands.clear(); const d = live; end = { at: null, kind: state === "failed" ? "wrong" : d.checksum ? "match" : "none", ready: false };
+    if (cells.length) { cells.forEach((_, i) => planCell(i, 99)); dirtyCells.clear(); if (checkedRows < NY) checkedRows = painter.closeSlits(checkedRows, NY); } // also when the check was not seen, in a hidden tab
+    // Only now does the page learn the SHA-256, so the art cannot be seen earlier.
+    if (end.kind === "wrong") end.ready = painter.bakeLoose(); else { front = end.kind === "none" ? plainCloth() : weaveArt(d.sha256, d.networks.map((n, i) => ({ color: i, share: n.saved_bytes / d.total_bytes })).filter((n) => n.share), NX, NY).data; end.ready = painter.bakeFront(); }
+    sayEnd(d);
+  },
+}, draw, { tools: [["Look closer", look]], quality: { levels: ["High", "Medium", "Low"], first: painter.kind === "processor" ? "Low" : "High", cap: () => painter.cap(), set(name) { quality = LEVELS_OF_QUALITY[name]; painter.size(); } } });
+if (!painter.canZoom) { const b = [...document.querySelectorAll("#bar button")].find((x) => x.textContent === "Look closer"); b.disabled = true; b.title = "Needs a graphics chip"; }
+for (const [event, on] of [["pointerenter", true], ["focus", true], ["pointerleave", false], ["blur", false]]) $("#file").addEventListener(event, () => showName(on));
+addEventListener("keydown", (k) => { if (k.key === "Escape") showName(false); });
+document.body.addEventListener("pointermove", (m) => { if (camera.to > 1) { const c = end ? loom.hung : loom; camera.px = c.x + (m.clientX / W - .5) * c.w; camera.py = c.y + (m.clientY / H - .5) * c.h; prototype.wake(); } });
+</script>
+</body>
+</html>
